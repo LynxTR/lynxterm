@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use data_encoding::BASE64;
 use serde::Deserialize;
@@ -72,7 +73,16 @@ fn check_version(header: Option<&str>, ok: bool) -> Result<(), String> {
 /// new one. Keep in step with `SIGNED_OUT` in useSync.ts.
 const SIGNED_OUT: &str = "Signed out: the master password was changed on another device";
 
-pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+/// Timeouts: stalled connection (sleep, dead network) would hang sync, which runs one at a time.
+/// No redirects: 307/308 resend body, auth key in it.
+pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("HTTP client")
+});
 
 async fn call<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T, String> {
     let (http, req) = req.build_split();
@@ -188,6 +198,7 @@ async fn sync(vault: &Vault, send: Option<&[String]>) -> Result<bool, String> {
     };
     let mut changed = false;
     loop {
+        let before = since;
         let page: Page = call(
             HTTP.get(format!("{url}/v1/sync?since={since}"))
                 .bearer_auth(&token),
@@ -195,7 +206,8 @@ async fn sync(vault: &Vault, send: Option<&[String]>) -> Result<bool, String> {
         .await?;
         let (last, page_changed) = vault.with(|v| v.apply_pull(page.header, page.items))?;
         (since, changed) = (last, changed || page_changed);
-        if !page.more {
+        // `more` with nothing newer: would ask for same page forever.
+        if !page.more || since <= before {
             break;
         }
     }
@@ -357,6 +369,46 @@ mod tests {
         ] {
             assert!(base_url(url).is_err(), "{url}");
         }
+    }
+
+    #[test]
+    fn pull_stops_when_worker_gives_nothing_newer() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let served = Arc::new(AtomicUsize::new(0));
+        let count = served.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                while lines.next().unwrap().unwrap() != "" {}
+                let body = r#"{"header":null,"items":[],"more":true}"#;
+                let head =
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nLynxterm-Worker: 1";
+                let res = format!(
+                    "{head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(res.as_bytes()).unwrap();
+                count.fetch_add(1, SeqCst);
+            }
+        });
+
+        let path = std::env::temp_dir().join(format!("lynxterm-stuck-{}.json", std::process::id()));
+        let (mut open, _) =
+            vault::create(path.clone(), "correct horse battery", vault::FAST).unwrap();
+        let header = open.header().clone();
+        open.connect_sync(url, "token", header).unwrap();
+        let vault = Vault::default();
+        vault.set(open);
+        let changed = tauri::async_runtime::block_on(sync(&vault, None)).unwrap();
+        assert!(!changed);
+        assert_eq!(served.load(SeqCst), 1);
+        let _ = std::fs::remove_file(path);
     }
 
     /// Two devices via real Worker. Needs fresh local one:
