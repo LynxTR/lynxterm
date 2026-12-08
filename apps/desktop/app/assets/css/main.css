@@ -60,6 +60,25 @@
   color: var(--ui-text-muted);
 }
 
+/* Port forward route. --dir: to bottom stacked, to right in a row. */
+@keyframes lt-flow {
+  to {
+    background-position: 12px 12px;
+  }
+}
+@utility flow-line {
+  background: repeating-linear-gradient(
+    var(--dir, to bottom),
+    currentColor 0 6px,
+    transparent 6px 12px
+  );
+  @media (prefers-reduced-motion: no-preference) {
+    &[data-on] {
+      animation: lt-flow 0.5s linear infinite;
+    }
+  }
+}
+
 @utility card {
   @apply rounded-[10px] border border-default bg-sunken;
 }

@@ -294,6 +294,14 @@ export default defineNuxtPlugin(() => {
         remoteHost: "127.0.0.1",
         remotePort: 5432,
       },
+      {
+        id: "f2",
+        name: "Grafana",
+        hostId: "h3",
+        localPort: 3001,
+        remoteHost: "10.0.5.20",
+        remotePort: 3000,
+      },
     ],
     forwards_running: ["f1"],
     known_hosts_list: [

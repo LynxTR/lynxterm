@@ -24,10 +24,23 @@ const path = computed(() => {
   const h = draftHost.value;
   const local = `localhost:${draft.value?.localPort}`;
   const [remote, port] = [draft.value?.remoteHost ?? "", draft.value?.remotePort];
+  const onHost = /^(127\.|localhost$|::1$)/.test(remote);
   return [
-    ["This machine", local, "", local],
-    ["Through", h ? hostLabel(h) : "No host", "ssh", h ? hostLabel(h, false) : ""],
-    ["Reaches", `${maskHost(remote)}:${port}`, "tcp", `${remote}:${port}`],
+    { icon: "i-ph-laptop-duotone", label: "This machine", at: local, raw: local },
+    {
+      icon: "i-ph-hard-drives-duotone",
+      label: h ? hostName(h) : "No host",
+      at: h ? hostLabel(h) : "Pick a host below",
+      raw: h ? hostLabel(h, false) : "",
+      via: "SSH tunnel",
+    },
+    {
+      icon: "i-ph-plugs-connected-duotone",
+      label: onHost ? "On the host itself" : "Reached from the host",
+      at: `${maskHost(remote)}:${port}`,
+      raw: `${remote}:${port}`,
+      via: "TCP",
+    },
   ];
 });
 const saved = computed(() => forwards.value.find((f) => f.id === draft.value?.id));
@@ -134,27 +147,65 @@ function startWithPassword() {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-center gap-3 card p-5">
-        <template v-for="([label, at, via, raw], i) in path" :key="label">
-          <span v-if="i" class="flex items-center gap-1.5 text-[11px] text-dimmed">
-            {{ via }} <UIcon name="i-ph-arrow-right" class="size-4" />
-          </span>
-          <div
-            class="flex min-w-40 flex-col items-center gap-1 rounded-md border border-accented bg-default px-4 py-3 text-center"
-          >
-            <span class="text-[11px] text-dimmed">{{ label }}</span>
-            <CopyText v-if="raw" :text="raw" what="Address" class="truncate font-mono text-xs">{{
-              at
-            }}</CopyText>
-            <span v-else class="truncate font-mono text-xs">{{ at }}</span>
-          </div>
-        </template>
-        <p class="w-full text-center text-xs text-muted">
-          Connect your local client to
+      <div class="@container flex flex-col gap-4 card p-5">
+        <div class="flex flex-col @xl:flex-row @xl:items-center">
+          <template v-for="(n, i) in path" :key="i">
+            <div
+              v-if="n.via"
+              class="relative grid h-16 shrink-0 place-items-center @xl:h-auto @xl:w-28"
+              :class="isRunning ? 'text-primary' : 'text-(--ui-border-accented)'"
+            >
+              <span
+                class="flow-line absolute inset-y-1.5 left-1/2 w-0.5 -translate-x-1/2 @xl:inset-x-1.5 @xl:inset-y-auto @xl:top-1/2 @xl:left-1.5 @xl:h-0.5 @xl:w-auto @xl:translate-x-0 @xl:-translate-y-1/2 @xl:[--dir:to_right]"
+                :data-on="isRunning || undefined"
+              />
+              <UIcon
+                name="i-ph-caret-right-fill"
+                class="absolute bottom-0 left-1/2 size-3 -translate-x-1/2 rotate-90 @xl:top-1/2 @xl:right-0 @xl:bottom-auto @xl:left-auto @xl:translate-x-0 @xl:-translate-y-1/2 @xl:rotate-0"
+              />
+              <span
+                class="relative flex items-center gap-1 rounded-full border bg-sunken px-2 py-0.5 text-[10px] font-medium"
+                :class="isRunning ? 'border-primary/50 text-primary' : 'border-accented text-muted'"
+              >
+                <UIcon v-if="i === 1" name="i-ph-lock-simple-fill" class="size-3" />
+                {{ n.via }}
+              </span>
+            </div>
+            <div
+              class="flex min-w-0 items-center gap-3 rounded-lg border bg-default p-3 transition-colors @xl:flex-1 @xl:flex-col @xl:gap-2 @xl:text-center"
+              :class="isRunning ? 'border-primary/40' : 'border-accented'"
+            >
+              <span class="relative grid size-9 shrink-0 place-items-center rounded-md bg-elevated">
+                <UIcon
+                  :name="n.icon"
+                  class="size-5"
+                  :class="isRunning ? 'text-primary' : 'text-muted'"
+                />
+                <span
+                  v-if="!i && isRunning"
+                  class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2 ring-(--ui-bg)"
+                  title="Listening"
+                />
+              </span>
+              <span class="flex min-w-0 flex-col gap-0.5 @xl:items-center">
+                <span class="truncate text-[11px] text-dimmed">{{ n.label }}</span>
+                <CopyText
+                  v-if="n.raw"
+                  :text="n.raw"
+                  what="Address"
+                  class="truncate font-mono text-xs"
+                  >{{ n.at }}</CopyText
+                >
+                <span v-else class="truncate font-mono text-xs text-muted">{{ n.at }}</span>
+              </span>
+            </div>
+          </template>
+        </div>
+        <p class="text-center text-xs text-muted">
+          Point your client at
           <CopyText :text="`localhost:${draft.localPort}`" what="Local address" class="font-mono"
             >localhost:{{ draft.localPort }}</CopyText
-          >. Traffic goes over SSH to the host, then to the remote address from there. Listens on
-          127.0.0.1 only.
+          >. Listens on 127.0.0.1 only.
         </p>
       </div>
 
