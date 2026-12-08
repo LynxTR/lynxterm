@@ -11,6 +11,7 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 
 - SSH terminal with tabs and split panes, SFTP, snippets and port forwarding
 - Live server monitoring (CPU, memory, disk, load, network) with alert rules
+- Logs: tail any file on a server live, with repeated and similar lines folded into patterns you can expand, search, filter by level or hide
 - Hosts, groups, keys, known hosts and command history, all in one encrypted vault
 - Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers

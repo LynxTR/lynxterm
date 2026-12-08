@@ -17,6 +17,7 @@ const { notes } = useNotes();
 const { snippets } = useSnippets();
 const { services } = useServices();
 const { forwards } = useForwards();
+const { logs } = useLogs();
 const { knownHosts, refresh: refreshKnownHosts } = useKnownHosts();
 const sync = useSync();
 const { state: syncState, host: syncHost, ago, newDevices, newDevicesOpen } = sync;
@@ -88,6 +89,7 @@ const nav = computed(
         icon: "i-ph-arrows-left-right",
         count: forwards.value.length,
       },
+      { id: "logs", label: "Logs", icon: "i-ph-scroll-duotone", count: logs.value.length },
       {
         id: "known",
         label: "Known hosts",
@@ -471,6 +473,7 @@ const syncDot = computed(
             <SnippetsView v-show="view === 'snippets'" class="min-w-0 flex-1 animate-fade" />
             <ServicesView v-show="view === 'services'" class="min-w-0 flex-1 animate-fade" />
             <ForwardsView v-show="view === 'forwards'" class="min-w-0 flex-1 animate-fade" />
+            <LogsView v-show="view === 'logs'" class="min-w-0 flex-1 animate-fade" />
             <KnownHostsView v-show="view === 'known'" class="min-w-0 flex-1 animate-fade" />
             <SettingsView v-show="view === 'settings'" class="min-w-0 flex-1 animate-fade" />
 

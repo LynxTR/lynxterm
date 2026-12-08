@@ -1,6 +1,6 @@
 [package]
 name = "lynxterm"
-version = "2.0.0"
+version = "2.1.0"
 description = "Open-source SSH client with a self-hosted, end-to-end encrypted vault"
 license = "MIT"
 edition = "2024"

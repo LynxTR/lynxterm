@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { formatTimeAgo, useLocalStorage } from "@vueuse/core";
 
-/** Groups and port forwards point at hosts, so travel with them. */
+/** Groups, port forwards and logs point at hosts, so travel with them. */
 export const SYNC_SECTIONS = [
   {
     id: "hosts",
     label: "Hosts & keys",
-    hint: "With groups and port forwards",
-    kinds: ["host", "key", "group", "forward"],
+    hint: "With groups, port forwards and logs",
+    kinds: ["host", "key", "group", "forward", "log"],
   },
   { id: "snippets", label: "Snippets", hint: "", kinds: ["snippet"] },
   { id: "passwords", label: "Passwords & notes", hint: "", kinds: ["password", "note"] },
@@ -76,6 +76,7 @@ const reload = () =>
     useNotes().refresh(),
     useServices().refresh(),
     useForwards().refresh(),
+    useLogs().refresh(),
     useHistory().load(),
   ]);
 
@@ -196,6 +197,10 @@ async function start() {
   url.value = await invoke<string | null>("sync_url");
   if (!url.value) return;
   skipped.value = await invoke<string[]>("sync_skipped");
+  // Section turned off before a kind joined it (logs): newcomer stays off too.
+  const joined = SYNC_SECTIONS.filter((s) => skipped.value.includes(s.kinds[0]) && !isOff(s));
+  if (joined.length)
+    await setSkipped([...new Set([...skipped.value, ...joined.flatMap((s) => s.kinds)])]);
   syncSections(SYNC_SECTIONS.filter(isDue));
   refreshStatus();
 }

@@ -828,14 +828,15 @@ pub async fn vault_recover(
     Ok(())
 }
 
-/// Wipes vault key from memory and OS keychain. Tunnels, terminals and monitor connections end
-/// too: next vault opened may be another.
+/// Wipes vault key from memory and OS keychain. Tunnels, terminals, monitor connections and
+/// log tails end too: next vault opened may be another.
 #[tauri::command]
 pub fn vault_lock(
     vault: State<'_, Vault>,
     running: State<'_, crate::forwards::Running>,
     sessions: State<'_, crate::ssh::Sessions>,
     watched: State<'_, crate::metrics::Watched>,
+    tails: State<'_, crate::logs::Tails>,
 ) {
     if let Some(open) = vault.0.lock().unwrap().take() {
         remember(&open, false);
@@ -843,6 +844,7 @@ pub fn vault_lock(
     running.stop_all();
     sessions.clear();
     watched.clear();
+    tails.clear();
 }
 
 /// Needs master password. Erases open vault's file and keychain key; Worker copy untouched,

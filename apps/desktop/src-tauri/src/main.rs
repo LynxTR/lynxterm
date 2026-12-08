@@ -8,6 +8,7 @@ mod history;
 mod hosts;
 mod keys;
 mod known_hosts;
+mod logs;
 mod metrics;
 mod notes;
 mod onboarding;
@@ -63,6 +64,7 @@ fn main() {
         .manage(vault::Vault::default())
         .manage(forwards::Running::default())
         .manage(metrics::Watched::default())
+        .manage(logs::Tails::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_status,
             vault::vaults_list,
@@ -128,6 +130,10 @@ fn main() {
             forwards::forward_delete,
             forwards::forward_start,
             forwards::forward_stop,
+            logs::logs_list,
+            logs::log_save,
+            logs::logs_tail,
+            logs::logs_stop,
             known_hosts::known_hosts_list,
             known_hosts::known_host_delete,
             onboarding::ssh_config_hosts,

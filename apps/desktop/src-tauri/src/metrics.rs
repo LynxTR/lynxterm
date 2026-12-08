@@ -121,7 +121,8 @@ pub async fn metrics(
 #[tauri::command]
 pub async fn metrics_unwatch(watched: State<'_, Watched>, host_id: String) -> Result<(), String> {
     let handle = watched.0.lock().unwrap().remove(&host_id);
-    if let Some(h) = handle {
+    // Log tail still on it: skip, its drop disconnects later.
+    if let Some(h) = handle.filter(|h| Arc::strong_count(h) == 1) {
         let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;
     }
     Ok(())

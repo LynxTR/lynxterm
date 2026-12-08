@@ -26,6 +26,7 @@ export default defineNuxtPlugin(() => {
     tags: string[] = [],
   ) => ({ id, name, group, host: ip, port: 22, user, keyId: "k1", os, tags });
   const shells: ((typed: string) => void)[] = [];
+  const tails: number[] = [];
   // ?vault=none: first run (welcome, vault, sync, hosts). ?vault=locked: unlock screen.
   const params = new URLSearchParams(location.search);
   const vault = params.get("vault");
@@ -304,6 +305,51 @@ export default defineNuxtPlugin(() => {
       },
     ],
     forwards_running: ["f1"],
+    logs_list: [
+      { id: "l1", hostId: "h1", path: "/var/log/app/api.log" },
+      { id: "l2", hostId: "h2", path: "/var/log/nginx/error.log" },
+    ],
+    log_save: ({ log }: { log: Item }) => upsert("logs_list", log, "l"),
+    // Backlog over the last 25 minutes, then a few lines a second; errors start after 20 s.
+    logs_tail: ({ onData }: { onData: Channel<ArrayBuffer> }) => {
+      const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]!;
+      const n = (max: number) => Math.floor(Math.random() * max);
+      const ip = () => pick(["81.22.140.7", "10.0.4.1", "91.198.3.44", `10.0.4.${n(255)}`]);
+      const started = Date.now();
+      const line = (at: number) => {
+        const r = Math.random() * 100;
+        const msg =
+          r < 55
+            ? `INFO request completed ${pick(["GET", "GET", "POST", "DELETE"])} ${pick(["/v1/orders", "/v1/cart", `/v1/users/${n(9999)}`])} status=${pick([200, 200, 201, 404])} in ${n(120)}ms`
+            : r < 68
+              ? `INFO GET /healthz 200 ${n(4)}ms`
+              : r < 82
+                ? `DEBUG cache miss key=cart:${n(99999)}`
+                : r < 90
+                  ? `INFO user ${pick(["maria", "ken", "deploy-bot"])} signed in from ${ip()}`
+                  : r < 95
+                    ? `WARN slow query took ${900 + n(1500)}ms: SELECT * FROM orders WHERE user_id = $1`
+                    : r < 98
+                      ? `WARN rate limit hit for ${ip()} (${600 + n(200)} req/min)`
+                      : r < 99 || at - started < 20_000
+                        ? `ERROR payment webhook failed: invalid signature for event ${crypto.randomUUID()}`
+                        : "ERROR Unhandled rejection: connect ECONNREFUSED 10.0.5.2:5432\n    at TCPConnectWrap.afterConnect (node:net:1607:16)\n    at Pool.connect (/srv/api/node_modules/pg-pool/index.js:45:11)\n    at OrdersRepo.list (/srv/api/src/orders/repo.ts:22:18)";
+        return `${new Date(at).toISOString()} ${msg}\n`;
+      };
+      const send = (text: string) =>
+        onData.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
+      const backlog = Array.from({ length: 400 }, (_, i) => line(started - (400 - i) * 3750));
+      setTimeout(() => send(`+0000\n${backlog.join("")}`), 300);
+      const id = tails.length;
+      tails.push(
+        window.setInterval(
+          () => send(Array.from({ length: 1 + n(3) }, () => line(Date.now())).join("")),
+          400,
+        ),
+      );
+      return id;
+    },
+    logs_stop: ({ id }: { id: number }) => clearInterval(tails[id]),
     known_hosts_list: [
       {
         line: 1,
