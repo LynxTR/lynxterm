@@ -72,12 +72,6 @@ function runSnippet(s: { name: string; command: string }) {
   logActivity(pane.target, { kind: "snippet", title: `Ran snippet ${s.name}`, detail: s.command });
 }
 
-/** Unmounting terminals closes their sessions. */
-function closeAll() {
-  tabs.value = [];
-  current.value = null;
-}
-
 export const useSessions = () => ({
   tabs,
   runOn,
@@ -93,5 +87,4 @@ export const useSessions = () => ({
   closePane,
   isSplit,
   toggleSplit,
-  closeAll,
 });

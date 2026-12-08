@@ -4,12 +4,16 @@ import { useResizeObserver, useScroll } from "@vueuse/core";
 
 const status = ref<"none" | "locked" | "unlocked">();
 const { firstRun } = useOnboarding();
-onMounted(
-  async () => (status.value = await invoke<"none" | "locked" | "unlocked">("vault_status")),
-);
+const { vaults, open: openVault, last: lastVault, refresh: refreshVaults } = useVaults();
+onMounted(async () => {
+  const id = lastVault.value || null;
+  status.value = await invoke<"none" | "locked" | "unlocked">("vault_status", { id });
+});
 
 const { hosts } = useHosts();
 const { keys } = useKeys();
+const { passwords } = usePasswords();
+const { notes } = useNotes();
 const { snippets } = useSnippets();
 const { services } = useServices();
 const { forwards } = useForwards();
@@ -23,12 +27,13 @@ startServiceChecks();
 startUpdateChecks();
 
 watch(status, async (s) => {
-  if (s !== "unlocked") return sync.stop();
-  await Promise.all([sync.reload(), refreshKnownHosts()]);
+  if (s !== "unlocked") return;
+  await Promise.all([sync.reload(), refreshKnownHosts(), refreshVaults()]);
+  lastVault.value = openVault.value?.id ?? "";
   sync.start();
 });
 
-const { tabs, current, closeTab, closeAll, activePane, connect, runSnippet } = useSessions();
+const { tabs, current, closeTab, activePane, connect, runSnippet } = useSessions();
 const tabDot = (t: Tab) =>
   t.panes.some((p) => p.state === "open")
     ? "bg-success"
@@ -43,11 +48,14 @@ function openHome(v?: View) {
   if (v) view.value = v;
 }
 
+// Reload: nothing decrypted stays in webview memory, next vault starts clean.
 async function lock() {
   await invoke("vault_lock");
-  closeAll();
-  status.value = "locked"; // unmounts everything, closing every session
+  location.reload();
 }
+const lockLabel = computed(() =>
+  vaults.value.length > 1 ? `Lock ${vaultLabel(openVault.value)}` : "Lock vault",
+);
 
 const view = useView();
 const nav = computed(
@@ -55,6 +63,13 @@ const nav = computed(
     [
       { id: "hosts", label: "Hosts", icon: "i-ph-hard-drives-duotone", count: hosts.value.length },
       { id: "keychain", label: "Keychain", icon: "i-ph-key-duotone", count: keys.value.length },
+      {
+        id: "passwords",
+        label: "Passwords",
+        icon: "i-ph-password-duotone",
+        count: passwords.value.length,
+      },
+      { id: "notes", label: "Notes", icon: "i-ph-note-duotone", count: notes.value.length },
       {
         id: "snippets",
         label: "Snippets",
@@ -152,7 +167,7 @@ const paletteGroups = computed(() => [
     items: [
       ...nav.value.map((i) => ({ label: i.label, icon: i.icon, onSelect: () => openHome(i.id) })),
       {
-        label: "Lock vault",
+        label: lockLabel.value,
         icon: "i-ph-lock-duotone",
         kbds: ["meta", "shift", "l"],
         onSelect: lock,
@@ -431,14 +446,14 @@ const syncDot = computed(
                     class="flex w-full min-w-0 gap-1"
                     :class="collapsed && 'flex-col items-center'"
                   >
-                    <UTooltip text="Lock vault" :kbds="['meta', 'shift', 'l']">
+                    <UTooltip :text="lockLabel" :kbds="['meta', 'shift', 'l']">
                       <UButton
                         icon="i-ph-lock-duotone"
-                        :label="collapsed ? undefined : 'Lock vault'"
+                        :label="collapsed ? undefined : lockLabel"
                         variant="ghost"
                         :square="collapsed"
-                        class="h-10 min-w-0 flex-1 font-normal text-muted"
-                        aria-label="Lock vault"
+                        class="h-10 min-w-0 flex-1 truncate font-normal text-muted"
+                        :aria-label="lockLabel"
                         aria-keyshortcuts="Control+Shift+L Meta+Shift+L"
                         @click="lock"
                       />
@@ -451,6 +466,8 @@ const syncDot = computed(
 
             <HostsView v-show="view === 'hosts'" class="min-w-0 flex-1 animate-fade" />
             <KeychainView v-show="view === 'keychain'" class="min-w-0 flex-1 animate-fade" />
+            <PasswordsView v-show="view === 'passwords'" class="min-w-0 flex-1 animate-fade" />
+            <NotesView v-show="view === 'notes'" class="min-w-0 flex-1 animate-fade" />
             <SnippetsView v-show="view === 'snippets'" class="min-w-0 flex-1 animate-fade" />
             <ServicesView v-show="view === 'services'" class="min-w-0 flex-1 animate-fade" />
             <ForwardsView v-show="view === 'forwards'" class="min-w-0 flex-1 animate-fade" />
@@ -466,6 +483,7 @@ const syncDot = computed(
               placeholder="Find a host or ssh user@hostname…"
             />
             <NewDevicesDialog />
+            <ConnectR2Dialog />
           </UDashboardGroup>
           <SessionsView class="lt-swap inner" :class="current === null && 'off'" />
         </div>

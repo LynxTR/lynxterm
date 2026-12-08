@@ -22,7 +22,7 @@ const heading = computed((): [string, string] => {
   if (step.value === "sync" && !sync.url.value)
     return [
       "Sync on your own Cloudflare",
-      "Keep the vault in sync across devices through a Worker on your Cloudflare account. One click creates the Worker and its D1 database; nothing else is needed.",
+      "Keep the vault in sync across devices through a Worker on your Cloudflare account. Turn on R2 once, then one click creates the Worker, its D1 database and its R2 bucket.",
     ];
   if (step.value === "sync")
     return [

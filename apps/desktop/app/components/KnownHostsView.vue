@@ -58,7 +58,7 @@ async function forget() {
         :key="keyOf(h)"
         mono
         :title="name(h)"
-        :subtitle="h.fingerprint.replace(/^(SHA256:.{4}).*(.{4})$/, '$1…$2')"
+        :subtitle="shortFingerprint(h.fingerprint)"
         :selected="selected && keyOf(selected) === keyOf(h)"
         :dim="!savedFor(h)"
         @select="selectedKey = keyOf(h)"

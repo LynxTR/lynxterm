@@ -139,6 +139,7 @@ pub async fn key_install(
     password: String,
     use_for_host: bool,
 ) -> Result<(), String> {
+    let vault_id = vault.id()?;
     let stored: StoredKey = vault.with(|v| v.get(&id))?;
     let (mut host, session) = ssh::connect_saved(&vault, &host_id, &password).await?;
 
@@ -159,7 +160,7 @@ pub async fn key_install(
         let _ = tried.disconnect(Disconnect::ByApplication, "", "en").await;
         host.key_id = id;
         host.id = host_id;
-        vault.with(|v| v.put(&host.id, hosts::KIND, &host))?;
+        vault.with_same(&vault_id, |v| v.put(&host.id, hosts::KIND, &host))?;
     }
     Ok(())
 }

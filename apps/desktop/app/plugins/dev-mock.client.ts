@@ -30,11 +30,24 @@ export default defineNuxtPlugin(() => {
   const params = new URLSearchParams(location.search);
   const vault = params.get("vault");
   const firstRun = vault === "none";
+  // ?vault=locked has two vaults; Personal is remembered, so picking it opens at once.
+  const worker = "https://lynxterm-vault.you.workers.dev";
+  const vaults: { id: string; name: string; url: string | null }[] = firstRun
+    ? []
+    : [{ id: "vault", name: "", url: worker }];
+  if (vault === "locked") vaults.push({ id: "vault-ab12", name: "Personal", url: null });
+  let openId = vault ? "" : "vault";
+  const addVault = (name: string, url: string | null) => {
+    openId = vaults.length ? `vault-${Date.now()}` : "vault";
+    vaults.push({ id: openId, name, url });
+    return openId;
+  };
   let signedOut = params.has("signedOut");
   // ?view=services opens that page, ?noUpdate skips the release toast: README screenshots.
   const wanted = params.get("view");
   if (wanted) useView().value = wanted as View;
   type Item = Record<string, unknown>;
+  const images = new Map<string, ArrayBuffer>();
   const upsert = (listKey: string, item: Item, idPrefix: string) => {
     const list = data[listKey] as Item[];
     // JSON copy, like real IPC: nested Vue proxies can't be cloned later.
@@ -48,15 +61,30 @@ export default defineNuxtPlugin(() => {
     return saved.id;
   };
   const data: Record<string, unknown> = {
-    vault_status: vault === "none" || vault === "locked" ? vault : "unlocked",
-    vault_create: "K7Q4-M2XJ-9P3R-T8NV-5WCD-H6LB-Z1YF-A4EG",
-    sync_url: firstRun ? null : "https://lynxterm-vault.you.workers.dev",
+    vaults_list: () => vaults.map((v) => ({ ...v, open: v.id === openId })),
+    vault_status: ({ id }: { id?: string | null }) => {
+      if (!openId && id === "vault-ab12" && !sessionStorage.getItem("mockLocked")) openId = id;
+      return openId ? "unlocked" : vaults.length ? "locked" : "none";
+    },
+    vault_unlock: ({ id }: { id: string }) => void (openId = id),
+    vault_create: ({ name }: { name: string }) => ({
+      id: addVault(name, null),
+      code: "K7Q4-M2XJ-9P3R-T8NV-5WCD-H6LB-Z1YF-A4EG",
+    }),
+    // Real lock forgets remembered key, then page reloads: comes back locked.
+    vault_lock: () => {
+      sessionStorage.setItem("mockLocked", "1");
+      params.set("vault", "locked");
+      history.replaceState(null, "", `?${params}`);
+    },
+    sync_url: firstRun ? null : worker,
     sync_connect: ({ url }: { url: string }) => {
       data.sync_url = url;
       data.sync_skipped = [];
     },
-    vault_join: ({ url }: { url: string }) => {
+    vault_join: ({ name, url }: { name: string; url: string }) => {
       data.sync_url = url;
+      return addVault(name, url);
     },
     ssh_config_hosts: (
       [
@@ -120,6 +148,70 @@ export default defineNuxtPlugin(() => {
       { id: "s1", name: "Tail app logs", command: "docker compose logs -f --tail 100" },
       { id: "s2", name: "Disk usage", command: "df -h" },
     ],
+    passwords_list: firstRun
+      ? []
+      : [
+          {
+            id: "p1",
+            name: "Grafana",
+            username: "admin",
+            url: "https://grafana.example.com",
+            note: "Shared with whoever is on call.",
+            hasPassword: true,
+          },
+          {
+            id: "p2",
+            name: "Docker Hub",
+            username: "deploy-bot",
+            url: "hub.docker.com",
+            note: "",
+            hasPassword: true,
+          },
+          { id: "p3", name: "Router", username: "admin", url: "http://192.168.1.1", note: "" },
+        ],
+    password_save: ({ password: p }: { password: Item }) =>
+      upsert(
+        "passwords_list",
+        { ...p, hasPassword: !!(p.password || p.hasPassword), password: undefined },
+        "p",
+      ),
+    password_reveal: "Xq4nV7m0cB1yL9r2Kd8sT3wPz6aHf5eJ",
+    notes_list: firstRun
+      ? []
+      : [
+          {
+            id: "n1",
+            name: "Restore the database",
+            body: "1. docker compose stop api\n2. pg_restore -d app /backups/latest.dump\n3. docker compose start api",
+            images: [{ id: "a".repeat(32), name: "schema.png", mime: "image/png", size: 2048 }],
+          },
+          {
+            id: "n2",
+            name: "On-call",
+            body: "Pager rotation starts Monday 09:00.\nEscalate to the db team after 30 minutes.",
+          },
+        ],
+    note_save: ({ note }: { note: Item }) => upsert("notes_list", note, "n"),
+    note_delete: ({ id }: { id: string }) =>
+      (data.item_delete as (a: { id: string }) => void)({ id }),
+    // Added ones come back as given; others drawn. ?missing: image not on this device.
+    note_image_add: (bytes: Uint8Array) => {
+      const id = crypto.randomUUID().replaceAll("-", "");
+      images.set(id, bytes.slice().buffer);
+      return id;
+    },
+    note_image: async ({ id }: { id: string }) => {
+      if (params.has("missing")) throw "That image isn't on your Worker";
+      if (images.has(id)) return images.get(id);
+      const canvas = new OffscreenCanvas(640, 400);
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#1d2430";
+      ctx.fillRect(0, 0, 640, 400);
+      ctx.fillStyle = "#e5a50a";
+      ctx.font = "28px monospace";
+      ctx.fillText("users -> orders -> items", 40, 200);
+      return (await canvas.convertToBlob()).arrayBuffer();
+    },
     services_list: [
       {
         id: "sv1",
@@ -229,7 +321,7 @@ export default defineNuxtPlugin(() => {
     vault_erase: ({ password }: { password: string }) => {
       if (password === "wrong") throw "Wrong master password";
     },
-    app_restart: () => location.assign("/?vault=none"),
+    app_restart: () => location.assign(vaults.length > 1 ? "/?vault=locked" : "/?vault=none"),
     "plugin:app|version": "0.1.0",
     latest_release: {
       system: "Linux, x86_64",
@@ -249,6 +341,8 @@ export default defineNuxtPlugin(() => {
     sync_status: {
       devices: Number(params.get("devices") ?? 2),
       newDevices: params.get("newDevices") !== "off",
+      // ?images=off: Worker deployed before 2.0, no R2.
+      images: params.get("images") !== "off",
     },
     // ?signedOut: master password changed on another device; sync fails until sign-in
     // ("wrong" is wrong password).

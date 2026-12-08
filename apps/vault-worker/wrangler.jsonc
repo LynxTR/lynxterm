@@ -6,6 +6,8 @@
   // No database_id: Deploy button (or `wrangler deploy`) creates database.
   // Worker creates tables on first request.
   "d1_databases": [{ "binding": "DB", "database_name": "lynxterm" }],
+  // Note images. Turn on R2 in the Cloudflare dashboard before the first deploy.
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "lynxterm-blobs" }],
   // Keeps dashboard variables, like NEW_DEVICES = off, on redeploy.
   "keep_vars": true,
 }

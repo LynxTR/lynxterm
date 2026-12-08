@@ -13,10 +13,11 @@ const { filter, shown } = useFilter(
 const selectedId = ref<string | null>(null);
 const selected = computed(() => keys.value.find((k) => k.id === selectedId.value) ?? keys.value[0]);
 const usedBy = (id: string) => hosts.value.filter((h) => h.keyId === id);
+const users = computed(() => (selected.value ? usedBy(selected.value.id) : []));
 
-async function remove(id: string) {
-  const k = keys.value.find((x) => x.id === id)!;
-  const used = usedBy(id).length;
+async function remove() {
+  const k = selected.value!;
+  const used = users.value.length;
   const ok = await askConfirm({
     title: `Delete ${k.name}?`,
     description: used
@@ -25,7 +26,7 @@ async function remove(id: string) {
     detail: k.fingerprint,
   });
   if (!ok) return;
-  await invoke("item_delete", { id });
+  await invoke("item_delete", { id: k.id });
   await refresh();
 }
 
@@ -173,7 +174,7 @@ const importKey = () =>
         v-for="k in shown"
         :key="k.id"
         :title="k.name"
-        :subtitle="k.fingerprint.replace(/^(SHA256:.{4}).*(.{4})$/, '$1…$2')"
+        :subtitle="shortFingerprint(k.fingerprint)"
         :selected="selected?.id === k.id"
         @select="selectedId = k.id"
       >
@@ -206,7 +207,7 @@ const importKey = () =>
             :loading="exporting"
             @click="exportKey"
           />
-          <UButton label="Delete" size="sm" variant="ghost" @click="remove(selected.id)" />
+          <UButton label="Delete" size="sm" variant="ghost" @click="remove" />
         </div>
       </div>
 
@@ -247,7 +248,7 @@ const importKey = () =>
         <div class="flex items-center gap-2">
           <span class="t-label">Used by</span>
           <UBadge
-            :label="`${usedBy(selected.id).length} ${usedBy(selected.id).length === 1 ? 'host' : 'hosts'}`"
+            :label="`${users.length} ${users.length === 1 ? 'host' : 'hosts'}`"
             size="sm"
             class="font-mono"
           />
@@ -260,9 +261,9 @@ const importKey = () =>
             @click="openInstall"
           />
         </div>
-        <div v-if="usedBy(selected.id).length" class="flex flex-wrap gap-1.5">
+        <div v-if="users.length" class="flex flex-wrap gap-1.5">
           <HostChip
-            v-for="h in usedBy(selected.id)"
+            v-for="h in users"
             :key="h.id"
             :label="hostName(h)"
             :group="h.group"
@@ -271,7 +272,7 @@ const importKey = () =>
         </div>
         <span class="text-xs text-muted">
           {{
-            usedBy(selected.id).length
+            users.length
               ? "Install on host appends the public key to the host's authorized_keys, once."
               : "No host signs in with it yet."
           }}

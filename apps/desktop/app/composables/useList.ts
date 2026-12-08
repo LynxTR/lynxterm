@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Ref } from "vue";
+import type { Ask } from "~/components/ConfirmDialog.vue";
 
 export function useFilter<T>(list: () => T[], text: (item: T) => string) {
   const filter = ref("");
@@ -26,6 +27,8 @@ export function useDraft<T extends { id?: string }>(
   list: Ref<T[]>,
   save: (item: T) => Promise<string>,
   saved: string,
+  remove: (id: string) => Promise<unknown>,
+  ask: (item: T) => Ask,
 ) {
   const draft = ref(null) as Ref<T | null>;
   watch(
@@ -41,5 +44,11 @@ export function useDraft<T extends { id?: string }>(
     draft.value = { ...draft.value!, id };
     useToast().add({ title: saved, icon: "i-ph-check" });
   }
-  return { draft, submit };
+  async function forget() {
+    const item = draft.value!;
+    if (!(await askConfirm(ask(item)))) return;
+    draft.value = null;
+    await remove(item.id!);
+  }
+  return { draft, submit, forget };
 }

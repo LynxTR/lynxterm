@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 640" width="1280" height="640">
+<defs><radialGradient id="glow" cx="50%" cy="45%" r="60%"><stop offset="0" stop-color="#FFB020" stop-opacity=".10"/><stop offset="1" stop-color="#FFB020" stop-opacity="0"/></radialGradient></defs>
+<rect width="1280" height="640" fill="#0B0D10"/><rect width="1280" height="640" fill="url(#glow)"/>
+<clipPath id="c0"><rect x="133" y="52" width="760" height="475" rx="10"/></clipPath><image xlink:href="../docs/screenshots/hosts.webp" x="133" y="52" width="760" height="475" clip-path="url(#c0)"/><rect x="133" y="52" width="760" height="475" rx="10" fill="none" stroke="#2A3039" stroke-width="2"/>
+<clipPath id="c1"><rect x="909" y="52" width="238" height="149" rx="10"/></clipPath><image xlink:href="../docs/screenshots/terminal.webp" x="909" y="52" width="238" height="149" clip-path="url(#c1)"/><rect x="909" y="52" width="238" height="149" rx="10" fill="none" stroke="#2A3039" stroke-width="2"/>
+<clipPath id="c2"><rect x="909" y="215" width="238" height="149" rx="10"/></clipPath><image xlink:href="../docs/screenshots/services.webp" x="909" y="215" width="238" height="149" clip-path="url(#c2)"/><rect x="909" y="215" width="238" height="149" rx="10" fill="none" stroke="#2A3039" stroke-width="2"/>
+<clipPath id="c3"><rect x="909" y="378" width="238" height="149" rx="10"/></clipPath><image xlink:href="../docs/screenshots/keychain.webp" x="909" y="378" width="238" height="149" clip-path="url(#c3)"/><rect x="909" y="378" width="238" height="149" rx="10" fill="none" stroke="#2A3039" stroke-width="2"/>
+<text x="640" y="592" font-family="JetBrains Mono" font-size="20" fill="#8B95A1" text-anchor="middle">terminal <tspan fill="#FFB020">/</tspan> sftp <tspan fill="#FFB020">/</tspan> services <tspan fill="#FFB020">/</tspan> port forwarding <tspan fill="#FFB020">/</tspan> self-hosted sync</text>
+</svg>

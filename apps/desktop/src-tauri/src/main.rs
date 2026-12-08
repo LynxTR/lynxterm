@@ -9,7 +9,9 @@ mod hosts;
 mod keys;
 mod known_hosts;
 mod metrics;
+mod notes;
 mod onboarding;
+mod passwords;
 mod services;
 mod sftp;
 mod snippets;
@@ -63,6 +65,7 @@ fn main() {
         .manage(metrics::Watched::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_status,
+            vault::vaults_list,
             vault::vault_create,
             vault::vault_unlock,
             vault::vault_recover,
@@ -105,6 +108,15 @@ fn main() {
             groups::group_save,
             snippets::snippets_list,
             snippets::snippet_save,
+            passwords::passwords_list,
+            passwords::password_save,
+            passwords::password_reveal,
+            passwords::password_open,
+            notes::notes_list,
+            notes::note_save,
+            notes::note_delete,
+            notes::note_image_add,
+            notes::note_image,
             services::services_list,
             services::service_save,
             services::service_check,

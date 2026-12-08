@@ -237,6 +237,11 @@ pub fn open_external(url: String) -> Result<(), String> {
     if !ALLOWED.iter().any(|p| url.starts_with(p)) || url.contains(['"', '\n', ' ']) {
         return Err("Not a page Lynxterm opens".into());
     }
+    open_in_browser(&url)
+}
+
+/// Caller checks URL first.
+pub fn open_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = Command::new("open");
     #[cfg(target_os = "windows")]
@@ -247,7 +252,7 @@ pub fn open_external(url: String) -> Result<(), String> {
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = Command::new("xdg-open");
-    cmd.arg(&url).spawn().map(drop).map_err(err)
+    cmd.arg(url).spawn().map(drop).map_err(err)
 }
 
 #[cfg(test)]

@@ -60,7 +60,7 @@ fn check_version(header: Option<&str>, ok: bool) -> Result<(), String> {
     };
     match version.cmp(&WORKER_VERSION) {
         Ordering::Less => Err(
-            "Your Worker is out of date. Deploy the latest Lynxterm Worker to keep syncing.".into(),
+            "Your Worker is out of date. Update it as the Lynxterm README shows under Update your Worker, then sync again.".into(),
         ),
         Ordering::Greater => {
             Err("Your Worker is newer than this app. Update Lynxterm to keep syncing.".into())
@@ -193,6 +193,7 @@ pub fn sync_skip(vault: State<'_, Vault>, kinds: Vec<String>) -> Result<(), Stri
 }
 
 async fn sync(vault: &Vault, send: Option<&[String]>) -> Result<bool, String> {
+    let id = vault.id()?;
     let Some((url, token, mut since)) = vault.with(|v| v.sync_target())? else {
         return Ok(false);
     };
@@ -204,15 +205,18 @@ async fn sync(vault: &Vault, send: Option<&[String]>) -> Result<bool, String> {
                 .bearer_auth(&token),
         )
         .await?;
-        let (last, page_changed) = vault.with(|v| v.apply_pull(page.header, page.items))?;
+        let (last, page_changed) =
+            vault.with_same(&id, |v| v.apply_pull(page.header, page.items))?;
         (since, changed) = (last, changed || page_changed);
         // `more` with nothing newer: would ask for same page forever.
         if !page.more || since <= before {
             break;
         }
     }
+    // Before notes go out: other devices find their images there.
+    crate::notes::upload_pending(vault, &id).await;
     let dirty: Vec<WireItem> = vault
-        .with(|v| Ok(v.dirty()))?
+        .with_same(&id, |v| Ok(v.dirty()))?
         .into_iter()
         .filter(|i| send.is_none_or(|kinds| kinds.contains(&i.kind)))
         .collect();
@@ -224,7 +228,7 @@ async fn sync(vault: &Vault, send: Option<&[String]>) -> Result<bool, String> {
         )
         .await?;
         // Conflicts stay dirty; next pull turns them into copies.
-        vault.with(|v| v.apply_push(chunk, &res.accepted))?;
+        vault.with_same(&id, |v| v.apply_push(chunk, &res.accepted))?;
     }
     Ok(changed)
 }
@@ -258,12 +262,13 @@ async fn connect(
     enroll_token: &str,
     password: &str,
 ) -> Result<(), String> {
+    let id = vault.id()?;
     let url = base_url(url)?;
     let pre = prelogin(&url).await?;
     let (token, header) = if pre.enrolled {
-        sign_in(vault, &url, password, pre).await?
+        sign_in(vault, &id, &url, password, pre).await?
     } else {
-        let header = vault.with(|v| Ok(v.header().clone()))?;
+        let header = vault.with_same(&id, |v| Ok(v.header().clone()))?;
         let (_, auth) = header.open(password)?; // also checks password
         let res: Token = call(HTTP.post(format!("{url}/v1/enrol")).json(&json!({
             "enrollToken": enroll_token,
@@ -273,18 +278,19 @@ async fn connect(
         .await?;
         (res.token, header)
     };
-    vault.with(|v| v.connect_sync(url, &token, header))?;
+    vault.with_same(&id, |v| v.connect_sync(url, &token, header))?;
     sync(vault, None).await.map(|_| ())
 }
 
 async fn sign_in(
     vault: &Vault,
+    id: &str,
     url: &str,
     password: &str,
     pre: Prelogin,
 ) -> Result<(String, Header), String> {
     let (token, header, _) = login(url, password, pre).await?;
-    if !vault.with(|v| Ok(v.same_vault(&header)))? {
+    if !vault.with_same(id, |v| Ok(v.same_vault(&header)))? {
         return Err(
             "This Worker already holds a different vault. Join it from a fresh install instead."
                 .into(),
@@ -301,40 +307,59 @@ pub async fn sync_sign_in(vault: State<'_, Vault>, password: String) -> Result<(
 }
 
 async fn sign_in_again(vault: &Vault, password: &str) -> Result<(), String> {
+    let id = vault.id()?;
     let Some((url, ..)) = vault.with(|v| v.sync_target())? else {
         return Err("Sync is not set up".into());
     };
     let pre = prelogin(&url).await?;
-    let (token, header) = sign_in(vault, &url, password, pre).await?;
-    vault.with(|v| v.connect_sync(url, &token, header))?;
+    let (token, header) = sign_in(vault, &id, &url, password, pre).await?;
+    vault.with_same(&id, |v| v.connect_sync(url, &token, header))?;
     sync(vault, None).await.map(|_| ())
 }
 
+/// New vault file synced from Worker. Returns its id.
 #[tauri::command]
 pub async fn vault_join(
     app: AppHandle,
     vault: State<'_, Vault>,
+    name: String,
     url: String,
     password: String,
     remember_device: bool,
-) -> Result<(), String> {
-    let path = vault::vault_path(&app)?;
-    if path.exists() {
-        return Err("This device already has a vault".into());
+) -> Result<String, String> {
+    let url = base_url(&url)?;
+    let dir = vault::vault_dir(&app)?;
+    if vault::vaults(&dir, None)
+        .iter()
+        .any(|v| v.url.as_deref() == Some(url.as_str()))
+    {
+        return Err("This device already has the vault on that Worker".into());
     }
-    join(&vault, path, &url, &password).await?;
-    vault.with(|v| {
+    let (id, path) = vault::next_vault(&dir);
+    join(&vault, path, &url, &password, &name).await?;
+    vault.with_same(&id, |v| {
         vault::remember(v, remember_device);
-        Ok(())
+        Ok(id.clone())
     })
 }
 
-async fn join(vault: &Vault, path: PathBuf, url: &str, password: &str) -> Result<(), String> {
+async fn join(
+    vault: &Vault,
+    path: PathBuf,
+    url: &str,
+    password: &str,
+    name: &str,
+) -> Result<(), String> {
     let url = base_url(url)?;
     let pre = prelogin(&url).await?;
     let (token, header, wrap) = login(&url, password, pre).await?;
-    vault.set(vault::join(path, header, &wrap, url, &token)?);
-    sync(vault, None).await.map(|_| ())
+    let mut open = vault::join(path, header, &wrap, url, &token)?;
+    open.set_name(name)?;
+    vault.set(open)?;
+    // Joined even if first pull fails (offline): else vault stays open behind lock screen.
+    // App syncs again on start and shows error there.
+    let _ = sync(vault, None).await;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -404,7 +429,7 @@ mod tests {
         let header = open.header().clone();
         open.connect_sync(url, "token", header).unwrap();
         let vault = Vault::default();
-        vault.set(open);
+        vault.set(open).unwrap();
         let changed = tauri::async_runtime::block_on(sync(&vault, None)).unwrap();
         assert!(!changed);
         assert_eq!(served.load(SeqCst), 1);
@@ -427,14 +452,43 @@ mod tests {
             let a = Vault::default();
             let (mut open, code) = vault::create(tmp("a"), password, vault::FAST).unwrap();
             open.put("h1", "host", &"from A").unwrap();
-            a.set(open);
+            a.set(open).unwrap();
             connect(&a, &url, "local-test-token", password)
                 .await
                 .unwrap();
 
             let b = Vault::default();
-            join(&b, tmp("b"), &url, password).await.unwrap();
+            join(&b, tmp("b"), &url, password, "").await.unwrap();
             assert_eq!(b.with(|v| v.get::<String>("h1")).unwrap(), "from A");
+
+            // Image: pending on A, next sync uploads it, B fetches and opens it.
+            let image = a
+                .with(|v| {
+                    let id = vault::new_id();
+                    std::fs::create_dir_all(v.blob_dir()).unwrap();
+                    let pending = v.blob_dir().join(format!("{id}.new"));
+                    std::fs::write(pending, v.seal_blob(&id, b"png")).unwrap();
+                    Ok(id)
+                })
+                .unwrap();
+            sync(&a, None).await.unwrap();
+            assert!(a.with(|v| Ok(v.blob_dir().join(&image).exists())).unwrap());
+            let (url_b, token_b, _) = b.with(|v| v.sync_target()).unwrap().unwrap();
+            let status: serde_json::Value =
+                call(HTTP.get(format!("{url_b}/v1/status")).bearer_auth(&token_b))
+                    .await
+                    .unwrap();
+            assert_eq!(status["images"], true);
+            let sealed = HTTP
+                .get(format!("{url_b}/v1/blob/{image}"))
+                .bearer_auth(&token_b)
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            assert_eq!(&*b.with(|v| v.open_blob(&image, &sealed)).unwrap(), b"png");
 
             b.with(|v| v.put("h2", "host", &"from B")).unwrap();
             b.with(|v| v.delete("h1")).unwrap();
@@ -465,7 +519,7 @@ mod tests {
                     .is_err()
             );
             assert!(
-                join(&Vault::default(), tmp("c"), &url, "wrong password!!")
+                join(&Vault::default(), tmp("c"), &url, "wrong password!!", "")
                     .await
                     .is_err()
             );
@@ -474,7 +528,7 @@ mod tests {
             let (open, auth) = vault::recover(tmp("a"), &code, new_password).unwrap();
             let (url_a, token_a, _) = open.sync_target().unwrap().unwrap();
             let header = open.header().clone();
-            a.set(open);
+            a.set(open).unwrap();
             put_header(&url_a, &token_a, &auth, &header).await.unwrap();
             assert_eq!(sync(&b, None).await.unwrap_err(), SIGNED_OUT);
             assert!(sync(&a, None).await.is_ok(), "A stays signed in");
@@ -491,6 +545,7 @@ mod tests {
         });
         for name in ["a", "b"] {
             let _ = std::fs::remove_file(tmp(name));
+            let _ = std::fs::remove_dir_all(tmp(name).with_extension("blobs"));
         }
     }
 }

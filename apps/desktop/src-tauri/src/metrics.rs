@@ -78,16 +78,25 @@ impl Watched {
         if let Some(handle) = open.filter(|h| !h.is_closed()) {
             return Ok(handle);
         }
+        let vault_id = vault.id()?;
         let handle = Arc::new(ssh::connect_saved(vault, host_id, "").await?.1);
-        self.0
-            .lock()
-            .unwrap()
-            .insert(host_id.into(), handle.clone());
-        Ok(handle)
+        // Inside vault lock: Lock clears it, or it was locked meanwhile and drop disconnects.
+        vault.with_same(&vault_id, |_| {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(host_id.into(), handle.clone());
+            Ok(handle)
+        })
     }
 
     pub fn forget(&self, host_id: &str) {
         self.0.lock().unwrap().remove(host_id);
+    }
+
+    /// Last handle dropped: russh disconnects.
+    pub fn clear(&self) {
+        self.0.lock().unwrap().clear();
     }
 }
 

@@ -9,7 +9,11 @@ const { filter, shown: matching } = useFilter(
   (s) => `${s.name} ${s.description}`,
 );
 const shown = computed(() => matching.value.filter((s) => !isBuiltIn(s)));
-const { draft, submit } = useDraft(services, save, "Service saved");
+const { draft, submit, forget } = useDraft(services, save, "Service saved", remove, (s) => ({
+  title: `Delete ${s.name}?`,
+  description:
+    "Removes the service from your vault on every device. Servers keep what it installed.",
+}));
 /** Built-in opens as new draft (no id): save makes own copy, built-in untouched. */
 const pick = (s: Service) =>
   (draft.value = { ...structuredClone(toRaw(s)), id: isBuiltIn(s) ? undefined : s.id });
@@ -27,18 +31,6 @@ const builtIn = computed(() => matching.value.filter(isBuiltIn));
 function duplicate() {
   const s = structuredClone(toRaw(draft.value!));
   draft.value = { ...s, id: undefined, name: `${s.name} copy` };
-}
-
-async function forget() {
-  const s = draft.value!;
-  const ok = await askConfirm({
-    title: `Delete ${s.name}?`,
-    description:
-      "Removes the service from your vault on every device. Servers keep what it installed.",
-  });
-  if (!ok) return;
-  draft.value = null;
-  await remove(s.id!);
 }
 
 // Built-in with draft's name. Not saved: draft is that built-in, saving makes own copy that

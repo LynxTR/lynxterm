@@ -35,6 +35,12 @@ impl Running {
             task.abort();
         }
     }
+
+    pub fn stop_all(&self) {
+        for (_, task) in self.0.lock().unwrap().drain() {
+            task.abort();
+        }
+    }
 }
 
 #[tauri::command]
@@ -59,6 +65,7 @@ pub async fn forward_start(
     id: String,
     password: String,
 ) -> Result<(), String> {
+    let vault_id = vault.id()?;
     let f: Forward = vault.with(|v| v.get(&id))?;
     let (_, session) = ssh::connect_saved(&vault, &f.host_id, &password).await?;
     let session = Arc::new(session);
@@ -67,27 +74,29 @@ pub async fn forward_start(
     let listener = TcpListener::bind(("127.0.0.1", f.local_port))
         .await
         .map_err(|e| format!("Can't listen on port {}: {e}", f.local_port))?;
-
-    let task = tauri::async_runtime::spawn(async move {
-        while let Ok((mut socket, peer)) = listener.accept().await {
-            let session = session.clone();
-            let target = (f.remote_host.clone(), f.remote_port as u32);
-            tauri::async_runtime::spawn(async move {
-                let peer_ip = peer.ip().to_string();
-                let Ok(channel) = session
-                    .channel_open_direct_tcpip(target.0, target.1, peer_ip, peer.port() as u32)
-                    .await
-                else {
-                    return;
-                };
-                let mut stream = channel.into_stream();
-                let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
-            });
-        }
-    });
-    running.stop(&id);
-    running.0.lock().unwrap().insert(id, task);
-    Ok(())
+    // Inside vault lock: Lock stops it, or it was locked meanwhile and never starts.
+    vault.with_same(&vault_id, |_| {
+        let task = tauri::async_runtime::spawn(async move {
+            while let Ok((mut socket, peer)) = listener.accept().await {
+                let session = session.clone();
+                let target = (f.remote_host.clone(), f.remote_port as u32);
+                tauri::async_runtime::spawn(async move {
+                    let peer_ip = peer.ip().to_string();
+                    let Ok(channel) = session
+                        .channel_open_direct_tcpip(target.0, target.1, peer_ip, peer.port() as u32)
+                        .await
+                    else {
+                        return;
+                    };
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut socket, &mut stream).await;
+                });
+            }
+        });
+        running.stop(&id);
+        running.0.lock().unwrap().insert(id, task);
+        Ok(())
+    })
 }
 
 #[tauri::command]

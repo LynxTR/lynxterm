@@ -11,7 +11,13 @@ const { filter, shown } = useFilter(
   () => forwards.value,
   (f) => `${title(f)} ${f.remoteHost} ${f.localPort} ${hostOf(f) ? hostName(hostOf(f)!) : ""}`,
 );
-const { draft, submit } = useDraft(forwards, save, "Forward saved");
+const { draft, submit, forget } = useDraft(forwards, save, "Forward saved", remove, (f) => ({
+  title: `Delete ${title(f)}?`,
+  description: running.value.includes(f.id!)
+    ? "Stops the tunnel and removes the forward from your vault on every device."
+    : "Removes the forward from your vault on every device.",
+  detail: route(f),
+}));
 const isRunning = computed(() => !!draft.value?.id && running.value.includes(draft.value.id));
 const draftHost = computed(() => (draft.value ? hostOf(draft.value) : undefined));
 const path = computed(() => {
@@ -54,20 +60,6 @@ function startWithPassword() {
   asking.value = false;
   const id = draft.value!.id!;
   withBusy(busy, () => start(id, password.value));
-}
-
-async function forget() {
-  const f = draft.value!;
-  const ok = await askConfirm({
-    title: `Delete ${title(f)}?`,
-    description: isRunning.value
-      ? "Stops the tunnel and removes the forward from your vault on every device."
-      : "Removes the forward from your vault on every device.",
-    detail: route(f),
-  });
-  if (!ok) return;
-  draft.value = null;
-  await remove(f.id!);
 }
 </script>
 

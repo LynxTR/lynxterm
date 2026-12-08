@@ -1,11 +1,23 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 
-const link = { variant: "link", size: "xs", class: "px-0" } as const;
+// Off while a step runs: picking another vault meanwhile would race it.
+const link = computed(
+  () => ({ variant: "link", size: "xs", class: "px-0", disabled: busy.value }) as const,
+);
 
 const props = defineProps<{ status: "none" | "locked" }>();
 const emit = defineEmits<{ unlocked: [] }>();
 const onboarding = useOnboarding();
+
+const { vaults, last, refresh: refreshVaults } = useVaults();
+const picked = ref("");
+const current = computed(() => vaults.value.find((v) => v.id === picked.value));
+onMounted(async () => {
+  if (props.status !== "locked") return;
+  await refreshVaults();
+  picked.value = (vaults.value.find((v) => v.id === last.value) ?? vaults.value[0])?.id ?? "";
+});
 
 type Screen = "welcome" | "create" | "code" | "join" | "unlock" | "recover";
 const screen = ref<Screen>(props.status === "none" ? "welcome" : "unlock");
@@ -32,6 +44,7 @@ const HEADINGS: Partial<Record<Screen, [string, string]>> = {
   unlock: ["Unlock your vault", "Your keys and hosts are encrypted at rest."],
 };
 
+const name = ref("");
 const password = ref("");
 const confirm = ref("");
 const rememberDevice = ref(true);
@@ -69,15 +82,46 @@ async function run(fn: () => Promise<unknown>) {
     busy.value = false;
   }
 }
-const go = (s: Screen) => ((error.value = ""), (screen.value = s));
+function go(s: Screen) {
+  error.value = password.value = confirm.value = "";
+  screen.value = s;
+}
+
+const pwField = useTemplateRef<{ inputRef?: HTMLInputElement }>("pwField");
+async function pick(id: string) {
+  picked.value = id;
+  error.value = password.value = "";
+  // Remembered vault opens without its password.
+  if ((await invoke("vault_status", { id })) === "unlocked") return emit("unlocked");
+  pwField.value?.inputRef?.focus();
+}
+const vaultIcon = (v?: VaultInfo) => (v?.url ? "i-ph-cloud-duotone" : "i-ph-laptop-duotone");
+const menu = computed(() => [
+  vaults.value.map((v) => ({
+    label: vaultLabel(v),
+    description: v.url ? (v.name ? workerHost(v.url) : "Synced") : "This device only",
+    icon: vaultIcon(v),
+    onSelect: () => pick(v.id),
+  })),
+  [
+    { label: "New local vault", icon: "i-ph-plus", onSelect: () => go("create") },
+    {
+      label: "Join a remote vault",
+      icon: "i-ph-cloud-arrow-down-duotone",
+      onSelect: () => go("join"),
+    },
+  ],
+]);
 
 const create = () =>
   run(async () => {
     if (password.value !== confirm.value) throw new Error("The passwords don't match");
-    recoveryCode.value = await invoke<string>("vault_create", {
+    const created = await invoke<{ id: string; code: string }>("vault_create", {
+      name: name.value,
       password: password.value,
       rememberDevice: rememberDevice.value,
     });
+    recoveryCode.value = created.code;
     screen.value = "code";
   });
 
@@ -90,6 +134,7 @@ function afterCode() {
 const unlock = () =>
   run(async () => {
     await invoke("vault_unlock", {
+      id: picked.value,
       password: password.value,
       rememberDevice: rememberDevice.value,
     });
@@ -98,7 +143,11 @@ const unlock = () =>
 
 const recover = () =>
   run(async () => {
-    await invoke("vault_recover", { code: recoveryInput.value, newPassword: password.value });
+    await invoke("vault_recover", {
+      id: picked.value,
+      code: recoveryInput.value,
+      newPassword: password.value,
+    });
     emit("unlocked");
     if (await invoke("sync_url"))
       useToast().add({
@@ -113,6 +162,7 @@ const workerUrl = ref("");
 const join = () =>
   run(async () => {
     await invoke("vault_join", {
+      name: name.value,
       url: workerUrl.value,
       password: password.value,
       rememberDevice: rememberDevice.value,
@@ -138,7 +188,7 @@ const points = [
   {
     icon: "i-ph-cloud-duotone",
     title: "Sync on your own Cloudflare Worker",
-    text: "One click deploys a Worker with a D1 database on your account. The free plan is plenty. It only ever sees ciphertext.",
+    text: "One click deploys a Worker with a D1 database and an R2 bucket on your account. The free plan is plenty. It only ever sees ciphertext.",
   },
   {
     icon: "i-ph-chart-line-duotone",
@@ -191,13 +241,20 @@ const points = [
     </template>
 
     <form v-else-if="screen === 'create'" class="flex flex-col gap-5" @submit.prevent="create">
+      <UFormField
+        v-if="props.status === 'locked'"
+        label="Name"
+        hint="Optional, shown before unlock"
+      >
+        <UInput v-model="name" placeholder="Work" autofocus size="lg" class="w-full" />
+      </UFormField>
       <UFormField label="Master password" hint="10+ characters">
         <UInput
           v-model="password"
           type="password"
           required
           minlength="10"
-          autofocus
+          :autofocus="props.status === 'none'"
           size="lg"
           class="w-full"
         />
@@ -217,7 +274,11 @@ const points = [
       <UCheckbox v-model="rememberDevice" v-bind="remember" />
       <UButton color="primary" type="submit" label="Create vault" size="lg" block :loading="busy" />
       <div class="flex justify-between">
-        <UButton label="Back" v-bind="link" @click="go('welcome')" />
+        <UButton
+          label="Back"
+          v-bind="link"
+          @click="go(props.status === 'none' ? 'welcome' : 'unlock')"
+        />
         <UButton label="Join an existing vault instead" v-bind="link" @click="go('join')" />
       </div>
     </form>
@@ -250,6 +311,13 @@ const points = [
     </template>
 
     <form v-else-if="screen === 'join'" class="flex flex-col gap-5" @submit.prevent="join">
+      <UFormField
+        v-if="props.status === 'locked'"
+        label="Name"
+        hint="Optional, shown before unlock"
+      >
+        <UInput v-model="name" placeholder="Work" autofocus size="lg" class="w-full" />
+      </UFormField>
       <UFormField label="Worker URL">
         <UInput
           v-model="workerUrl"
@@ -274,6 +342,7 @@ const points = [
     </form>
 
     <form v-else-if="screen === 'recover'" class="flex flex-col gap-5" @submit.prevent="recover">
+      <p v-if="vaults.length > 1" class="text-sm text-muted">For {{ vaultLabel(current) }}</p>
       <UFormField label="Recovery code">
         <UInput
           v-model="recoveryInput"
@@ -298,8 +367,36 @@ const points = [
     </form>
 
     <form v-else class="flex flex-col gap-5" @submit.prevent="unlock">
+      <UFormField v-if="current" label="Vault">
+        <UDropdownMenu
+          :items="menu"
+          :disabled="busy"
+          :content="{ align: 'start', onCloseAutoFocus: (e: Event) => e.preventDefault() }"
+          :ui="{ content: 'w-(--reka-dropdown-menu-trigger-width)' }"
+        >
+          <UButton
+            :icon="vaultIcon(current)"
+            :label="vaultLabel(current)"
+            trailing-icon="i-ph-caret-up-down"
+            color="neutral"
+            variant="outline"
+            size="lg"
+            block
+            class="justify-start"
+            :ui="{ trailingIcon: 'ms-auto text-dimmed' }"
+          />
+        </UDropdownMenu>
+      </UFormField>
       <UFormField label="Master password">
-        <UInput v-model="password" type="password" required autofocus size="lg" class="w-full" />
+        <UInput
+          ref="pwField"
+          v-model="password"
+          type="password"
+          required
+          autofocus
+          size="lg"
+          class="w-full"
+        />
       </UFormField>
       <UCheckbox v-model="rememberDevice" v-bind="remember" />
       <UButton color="primary" type="submit" label="Unlock" size="lg" block :loading="busy" />

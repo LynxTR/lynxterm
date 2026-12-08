@@ -2,7 +2,7 @@
 const props = defineProps<{ password?: string }>();
 const sync = useSync();
 
-const form = reactive({ url: "", enrollToken: newEnrollToken(), password: "" });
+const form = reactive({ url: "", enrollToken: randomToken(), password: "" });
 const deployed = ref(false);
 
 function deploy() {
@@ -43,13 +43,27 @@ async function connect() {
             variant="outline"
             aria-label="New token"
             title="New token"
-            @click="form.enrollToken = newEnrollToken()"
+            @click="form.enrollToken = randomToken()"
           />
         </UFieldGroup>
       </li>
       <li class="flex flex-col gap-2">
+        <span class="text-sm"><span class="t-label mr-2">2</span>Turn on R2 in Cloudflare</span>
+        <UButton
+          icon="i-ph-hard-drives-duotone"
+          trailing-icon="i-ph-arrow-up-right"
+          label="Open Cloudflare R2"
+          variant="outline"
+          block
+          @click="openExternal(R2_DASHBOARD)"
+        />
+        <span class="text-xs text-muted">
+          Keeps note images. Free up to 10 GB. Cloudflare may ask for a card.
+        </span>
+      </li>
+      <li class="flex flex-col gap-2">
         <span class="text-sm">
-          <span class="t-label mr-2">2</span>Deploy, and paste the token when Cloudflare asks for
+          <span class="t-label mr-2">3</span>Deploy, and paste the token when Cloudflare asks for
           <span class="font-mono text-xs">ENROLL_TOKEN</span>
         </span>
         <UButton
@@ -65,11 +79,12 @@ async function connect() {
         <div class="flex flex-wrap gap-1.5">
           <UBadge label="Worker lynxterm-vault" size="sm" class="font-mono" />
           <UBadge label="D1 lynxterm, bound as DB" size="sm" class="font-mono" />
+          <UBadge label="R2 lynxterm-blobs, bound as BLOBS" size="sm" class="font-mono" />
           <UBadge label="free plan" size="sm" class="font-mono" />
         </div>
       </li>
       <li class="flex flex-col gap-2">
-        <span class="text-sm"><span class="t-label mr-2">3</span>Paste the Worker's URL</span>
+        <span class="text-sm"><span class="t-label mr-2">4</span>Paste the Worker's URL</span>
         <UInput
           v-model="form.url"
           placeholder="https://lynxterm-vault.you.workers.dev"

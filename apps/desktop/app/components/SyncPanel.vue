@@ -1,6 +1,6 @@
 <script setup lang="ts">
 const sync = useSync();
-const { url, host, error, signedOut, busy, state, ago, newDevices } = sync;
+const { url, host, error, signedOut, busy, state, ago, newDevices, images } = sync;
 
 const badge = computed(() =>
   state.value === "error"
@@ -95,6 +95,21 @@ const checks = computed(() => {
             @click="sync.newDevicesOpen.value = true"
           >
             {{ newDevices ? "Turn it off" : "How to add one" }}
+          </button>
+        </span>
+      </div>
+      <div v-if="images !== null" class="flex flex-col gap-1">
+        <span class="t-label">Images</span>
+        <span class="text-[13px]">{{ images ? "Connected" : "Not connected" }}</span>
+        <span class="text-xs text-muted">
+          {{ images ? "Note images sync through R2." : "Notes sync without their images." }}
+          <button
+            v-if="!images"
+            type="button"
+            class="text-primary underline-offset-2 hover:underline"
+            @click="sync.imagesOpen.value = true"
+          >
+            How to connect
           </button>
         </span>
       </div>

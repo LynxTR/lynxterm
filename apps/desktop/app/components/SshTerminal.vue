@@ -82,6 +82,8 @@ useResizeObserver(
   el,
   useDebounceFn(() => term.element && fit.fit(), 120),
 );
+// Tab shown again (v-show): WebKitGTK drops hidden WebGL canvas, xterm only redraws on new output.
+useResizeObserver(el, ([e]) => e?.contentRect.width && term.refresh(0, term.rows - 1));
 let id: number | undefined;
 
 // With shell integration, shell marks command line start (OSC 133): read exact line from

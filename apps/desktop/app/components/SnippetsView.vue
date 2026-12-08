@@ -6,19 +6,11 @@ const { filter, shown } = useFilter(
   () => snippets.value,
   (s) => `${s.name} ${s.command}`,
 );
-const { draft, submit } = useDraft(snippets, save, "Snippet saved");
-
-async function forget() {
-  const s = draft.value!;
-  const ok = await askConfirm({
-    title: `Delete ${s.name}?`,
-    description: "Removes the snippet from your vault on every device.",
-    detail: s.command,
-  });
-  if (!ok) return;
-  draft.value = null;
-  await remove(s.id!);
-}
+const { draft, submit, forget } = useDraft(snippets, save, "Snippet saved", remove, (s) => ({
+  title: `Delete ${s.name}?`,
+  description: "Removes the snippet from your vault on every device.",
+  detail: s.command,
+}));
 
 const runCount = (s: Snippet) => usedOn(s.command);
 const ranOn = (s: Snippet) => `ran on ${runCount(s)} ${runCount(s) === 1 ? "host" : "hosts"}`;

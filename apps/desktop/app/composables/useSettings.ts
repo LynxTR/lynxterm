@@ -7,10 +7,8 @@ const defaults = {
   history: true,
   localEcho: true,
   setupLine: true,
-  syncEvery: { hosts: 5, snippets: 60, services: 60, history: 1440, activity: 60 } as Record<
-    string,
-    number
-  >,
+  // Unlisted sections: 60.
+  syncEvery: { hosts: 5, history: 1440 } as Record<string, number>,
   unwatchedHosts: [] as string[],
   noHistoryHosts: [] as string[],
   integratedHosts: [] as string[],
@@ -75,6 +73,8 @@ export function maskHost(host: string) {
 export type View =
   | "hosts"
   | "keychain"
+  | "passwords"
+  | "notes"
   | "snippets"
   | "services"
   | "forwards"

@@ -2,6 +2,8 @@
 
 interface Env {
   DB: D1Database;
+  /** Note images. Optional: Workers deployed before 2.0 have none. */
+  BLOBS?: R2Bucket;
   ENROLL_TOKEN?: string;
   NEW_DEVICES?: string;
 }
@@ -20,6 +22,8 @@ CREATE TABLE IF NOT EXISTS tries (ip TEXT PRIMARY KEY, fails INTEGER NOT NULL, u
 INSERT OR IGNORE INTO meta VALUES ('head', 0), ('failed', 0), ('failed_at', 0)`;
 
 const PAGE = 500;
+// 50 MB image, plus nonce and tag. Workers take request bodies up to 100 MB.
+const MAX_BLOB = 50 * 1024 * 1024 + 40;
 
 // Sent on every response as Lynxterm-Worker. App stops syncing on mismatch, names side to update.
 // Bump with WORKER_VERSION in app sync.rs on any change other side must have.
@@ -260,7 +264,30 @@ async function putHeader(req: Request, env: Env) {
 // `devices` counts sign-ins: device that joined twice counts twice.
 async function status(env: Env) {
   const devices = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices").first<number>("n");
-  return json({ devices, newDevices: !closed(env) });
+  return json({ devices, newDevices: !closed(env), images: !!env.BLOBS });
+}
+
+// Image sealed on device, streamed to and from R2 as is: never parsed, almost no CPU.
+async function blob(req: Request, env: Env, id: string) {
+  if (!env.BLOBS) return fail(501, "This Worker has no R2 bucket. Connect R2 to add images.");
+  switch (req.method) {
+    case "PUT": {
+      const size = Number(req.headers.get("Content-Length"));
+      if (!(size > 0 && size <= MAX_BLOB) || !req.body)
+        return fail(413, "Images can be up to 50 MB");
+      await env.BLOBS.put(id, req.body);
+      return json({ ok: true });
+    }
+    case "GET": {
+      const found = await env.BLOBS.get(id);
+      if (!found) return fail(404, "That image isn't on your Worker");
+      return new Response(found.body, { headers: { "Lynxterm-Worker": String(VERSION) } });
+    }
+    case "DELETE":
+      await env.BLOBS.delete(id);
+      return json({ ok: true });
+  }
+  return fail(405, "Method not allowed");
 }
 
 export default { fetch: handle } satisfies ExportedHandler<Env>;
@@ -286,6 +313,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
         return await login(req, env);
     }
     if (!(await isDevice(req, env))) return fail(401, "This device is not signed in");
+    const blobId = /^\/v1\/blob\/([0-9a-f]{32})$/.exec(url.pathname)?.[1];
+    if (blobId) return await blob(req, env, blobId);
     switch (route) {
       case "GET /v1/sync":
         return await pull(url, env);

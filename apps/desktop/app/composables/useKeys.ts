@@ -15,6 +15,7 @@ interface SshKey {
 const keys = ref<SshKey[]>([]);
 
 export const keyAlgorithm = (a: string) => a.replace(/^ssh-/, "").toUpperCase();
+export const shortFingerprint = (f: string) => f.replace(/^(SHA256:.{4}).*(.{4})$/, "$1…$2");
 
 export function useKeys() {
   const refresh = async () => {

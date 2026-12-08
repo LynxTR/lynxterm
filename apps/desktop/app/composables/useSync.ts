@@ -10,6 +10,7 @@ export const SYNC_SECTIONS = [
     kinds: ["host", "key", "group", "forward"],
   },
   { id: "snippets", label: "Snippets", hint: "", kinds: ["snippet"] },
+  { id: "passwords", label: "Passwords & notes", hint: "", kinds: ["password", "note"] },
   { id: "services", label: "Services", hint: "", kinds: ["service"] },
   { id: "history", label: "Command history", hint: "", kinds: ["history"] },
   {
@@ -37,10 +38,15 @@ const devices = ref(0);
 /** Worker still takes new devices (no NEW_DEVICES = off); null until known. */
 const newDevices = ref<boolean | null>(null);
 const newDevicesOpen = ref(false);
-let timer: ReturnType<typeof setInterval> | undefined;
+/** Worker has an R2 bucket for note images; null until known. */
+const images = ref<boolean | null>(null);
+const imagesOpen = ref(false);
 
-// Kept across restarts so daily means daily.
-const nextAt = useLocalStorage<Partial<Record<Section["id"], number>>>("lynxterm:syncNext", {});
+// Per vault, kept across restarts so daily means daily. First vault keeps old key.
+const nextAt = useLocalStorage<Partial<Record<Section["id"], number>>>(() => {
+  const id = useVaults().open.value?.id;
+  return id && id !== "vault" ? `lynxterm:syncNext:${id}` : "lynxterm:syncNext";
+}, {});
 
 const isOff = (s: Section) => s.kinds.every((k) => skipped.value.includes(k));
 export const SYNC_EVERY = [
@@ -50,7 +56,7 @@ export const SYNC_EVERY = [
   { label: "Daily", value: 1440 },
   { label: "Weekly", value: 10080 },
 ];
-const every = (s: Section) => (useSettings().syncEvery as Record<string, number>)[s.id] ?? 60;
+const every = (s: Section) => useSettings().syncEvery[s.id] ?? 60;
 const isDue = (s: Section) => !isOff(s) && Date.now() >= (nextAt.value[s.id] ?? 0);
 
 // Capture: xterm stops keydown bubbling, so useIdle misses terminal typing.
@@ -66,6 +72,8 @@ const reload = () =>
     useHosts().refresh(),
     useGroups().refresh(),
     useSnippets().refresh(),
+    usePasswords().refresh(),
+    useNotes().refresh(),
     useServices().refresh(),
     useForwards().refresh(),
     useHistory().load(),
@@ -104,12 +112,13 @@ async function syncSections(sections: readonly Section[]) {
 const syncNow = () => syncSections(SYNC_SECTIONS.filter((s) => !isOff(s)));
 
 async function refreshStatus() {
-  const status = await invoke<{ devices: number; newDevices: boolean }>("sync_status").catch(
-    () => null,
-  );
+  const status = await invoke<{ devices: number; newDevices: boolean; images?: boolean }>(
+    "sync_status",
+  ).catch(() => null);
   if (!status) return;
   devices.value = status.devices;
   newDevices.value = status.newDevices;
+  images.value = !!status.images; // Workers before 2.0 don't send it
 }
 
 async function remindNewDevices() {
@@ -183,22 +192,12 @@ addEventListener("focus", () => {
 });
 
 async function start() {
-  timer ??= setInterval(tick, 30_000);
+  setInterval(tick, 30_000);
   url.value = await invoke<string | null>("sync_url");
   if (!url.value) return;
   skipped.value = await invoke<string[]>("sync_skipped");
   syncSections(SYNC_SECTIONS.filter(isDue));
   refreshStatus();
-}
-
-function stop() {
-  clearInterval(timer);
-  timer = undefined;
-  url.value = lastSync.value = newDevices.value = null;
-  skipped.value = [];
-  error.value = "";
-  signedOut.value = false;
-  devices.value = 0;
 }
 
 const state = computed(() => {
@@ -213,7 +212,7 @@ const ago = computed(() =>
   lastSync.value ? formatTimeAgo(new Date(lastSync.value), {}, now.value) : "not yet",
 );
 
-const host = computed(() => url.value?.replace(/^https?:\/\//, "") ?? "");
+const host = computed(() => workerHost(url.value ?? ""));
 
 export const useSync = () => ({
   url,
@@ -234,9 +233,10 @@ export const useSync = () => ({
   devices,
   newDevices,
   newDevicesOpen,
+  images,
+  imagesOpen,
   refreshStatus,
   remindNewDevices,
   reload,
   start,
-  stop,
 });

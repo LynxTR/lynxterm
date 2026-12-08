@@ -73,7 +73,6 @@ const custom = computed(
 
 const { available } = useServices();
 const { results, busy: checking } = useServiceHealth(() => props.host.id);
-const checkNow = () => checkHost(props.host);
 const installed = (s: Service) => {
   const r = results.value[s.id!];
   return !!r && r.health !== "missing" && r.health !== "unknown";
@@ -416,7 +415,7 @@ const when = (at: number) =>
           variant="ghost"
           class="ml-auto"
           :loading="checking"
-          @click="checkNow"
+          @click="checkHost(host)"
         />
         <UDropdownMenu
           v-if="installMenu[0]!.length"

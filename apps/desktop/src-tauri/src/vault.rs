@@ -96,6 +96,9 @@ struct SyncConfig {
 
 #[derive(Serialize, Deserialize)]
 struct VaultFile {
+    /// Lock screen label. Plain text: shown before unlock. Never synced.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
     #[serde(flatten)]
     header: Header,
     items: BTreeMap<String, Item>,
@@ -131,8 +134,32 @@ impl Vault {
         f(guard.as_mut().ok_or("The vault is locked")?)
     }
 
-    pub fn set(&self, open: Open) {
-        *self.0.lock().unwrap() = Some(open);
+    /// Refuses while another vault is open: two opens racing on lock screen must not swap
+    /// vault under app.
+    pub fn set(&self, open: Open) -> Result<(), String> {
+        let mut guard = self.0.lock().unwrap();
+        if guard.as_ref().is_some_and(|v| v.id() != open.id()) {
+            return Err("Another vault was opened meanwhile".into());
+        }
+        *guard = Some(open);
+        Ok(())
+    }
+
+    pub fn id(&self) -> Result<String, String> {
+        self.with(|v| Ok(v.id()))
+    }
+
+    /// `with`, only while vault `id` still open. Work that awaited across lock and switch must
+    /// not touch next vault.
+    pub fn with_same<R>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Open) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.with(|v| match v.id() == id {
+            true => f(v),
+            false => Err("The vault was locked".into()),
+        })
     }
 }
 
@@ -256,6 +283,7 @@ pub(crate) fn create(path: PathBuf, password: &str, kdf: Kdf) -> Result<(Open, S
     };
     set_password(&mut header, &vk, password)?;
     let file = VaultFile {
+        name: String::new(),
         header,
         items: BTreeMap::new(),
         sync: None,
@@ -297,6 +325,7 @@ pub fn join(
 ) -> Result<Open, String> {
     let vk = header.unwrap_vk(wrap)?;
     let file = VaultFile {
+        name: String::new(),
         header: header.clone(),
         items: BTreeMap::new(),
         sync: None,
@@ -340,7 +369,65 @@ fn aad(id: &str, kind: &str) -> Vec<u8> {
     format!("lynxterm/v1/item/{kind}/{id}").into_bytes()
 }
 
+fn blob_aad(id: &str) -> Vec<u8> {
+    format!("lynxterm/v1/blob/{id}").into_bytes()
+}
+
 impl Open {
+    /// File stem: `vault` or `vault-<hex>`.
+    pub fn id(&self) -> String {
+        let stem = self.path.file_stem().and_then(|s| s.to_str());
+        stem.unwrap_or_default().into()
+    }
+
+    /// Note images: sealed files beside vault, not in it. Every save rewrites vault whole.
+    pub fn blob_dir(&self) -> PathBuf {
+        self.path.with_extension("blobs")
+    }
+
+    /// Nonce, then ciphertext. AAD binds id: Worker can't swap one image for another.
+    pub fn seal_blob(&self, id: &str, msg: &[u8]) -> Vec<u8> {
+        let nonce = XNonce::generate();
+        let ct = cipher(&self.vk)
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg,
+                    aad: &blob_aad(id),
+                },
+            )
+            .expect("encryption cannot fail");
+        [nonce.as_slice(), &ct].concat()
+    }
+
+    pub fn open_blob(&self, id: &str, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        let (nonce, msg) = data.split_at_checked(24).ok_or("Corrupt image")?;
+        let nonce = XNonce::try_from(nonce).map_err(|_| "Corrupt image")?;
+        cipher(&self.vk)
+            .decrypt(
+                &nonce,
+                Payload {
+                    msg,
+                    aad: &blob_aad(id),
+                },
+            )
+            .map(Zeroizing::new)
+            .map_err(|_| "Image decryption failed".to_string())
+    }
+
+    pub fn set_name(&mut self, name: &str) -> Result<(), String> {
+        self.file.name = name.trim().into();
+        write(&self.path, &self.file)
+    }
+
+    /// Id from webview can't reach another kind's secrets.
+    pub fn get_kind<T: DeserializeOwned>(&self, id: &str, kind: &str) -> Result<T, String> {
+        match self.file.items.get(id) {
+            Some(item) if item.kind == kind => self.get(id),
+            _ => Err("No such item".into()),
+        }
+    }
+
     pub fn get<T: DeserializeOwned>(&self, id: &str) -> Result<T, String> {
         let item = self.file.items.get(id).ok_or("No such item")?;
         let sealed = item.sealed.as_ref().ok_or("Item was deleted")?;
@@ -540,19 +627,98 @@ impl Open {
     }
 }
 
-pub fn vault_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn vault_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(err)?;
     fs::create_dir_all(&dir).map_err(err)?;
-    Ok(dir.join("vault.json"))
+    Ok(dir)
 }
 
-/// Vault key in OS keychain: quick unlock on this device.
-fn device_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("lynxterm", "vault-key").map_err(err)
+fn is_vault_id(id: &str) -> bool {
+    id == "vault"
+        || id
+            .strip_prefix("vault-")
+            .is_some_and(|hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Vault files in app data dir, first vault first.
+fn vault_ids(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            Some(
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .to_owned(),
+            )
+        })
+        .filter(|id| is_vault_id(id))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Id from webview must name existing vault file: no path tricks.
+fn vault_at(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if !vault_ids(dir).iter().any(|v| v == id) {
+        return Err("That vault isn't on this device".into());
+    }
+    Ok(dir.join(format!("{id}.json")))
+}
+
+/// First vault keeps old file name: single-vault install survives downgrade.
+pub fn next_vault(dir: &Path) -> (String, PathBuf) {
+    let id = if dir.join("vault.json").exists() {
+        format!("vault-{}", new_id())
+    } else {
+        "vault".into()
+    };
+    let path = dir.join(format!("{id}.json"));
+    (id, path)
+}
+
+#[derive(Serialize)]
+pub struct VaultInfo {
+    id: String,
+    name: String,
+    pub url: Option<String>,
+    open: bool,
+}
+
+pub fn vaults(dir: &Path, open: Option<&str>) -> Vec<VaultInfo> {
+    vault_ids(dir)
+        .into_iter()
+        .filter_map(|id| {
+            let file = read(&dir.join(format!("{id}.json"))).ok()?;
+            Some(VaultInfo {
+                open: open == Some(id.as_str()),
+                name: file.name,
+                url: file.sync.map(|s| s.url),
+                id,
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn vaults_list(app: AppHandle, vault: State<'_, Vault>) -> Result<Vec<VaultInfo>, String> {
+    let open = vault.0.lock().unwrap().as_ref().map(Open::id);
+    Ok(vaults(&vault_dir(&app)?, open.as_deref()))
+}
+
+/// Vault key in OS keychain: quick unlock on this device. First vault's is `vault-key`, as
+/// before.
+fn device_entry(id: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("lynxterm", &format!("{id}-key")).map_err(err)
 }
 
 pub fn remember(open: &Open, yes: bool) {
-    let Ok(entry) = device_entry() else { return };
+    let Ok(entry) = device_entry(&open.id()) else {
+        return;
+    };
     let _ = if yes {
         entry.set_secret(&*open.vk)
     } else {
@@ -560,24 +726,44 @@ pub fn remember(open: &Open, yes: bool) {
     };
 }
 
-fn quick_unlock(path: PathBuf) -> Result<Open, String> {
+fn quick_unlock(dir: &Path, id: &str) -> Result<Open, String> {
+    let path = dir.join(format!("{id}.json"));
     let file = read(&path)?;
-    let vk = to_key32(&Zeroizing::new(device_entry()?.get_secret().map_err(err)?))?;
+    let vk = to_key32(&Zeroizing::new(
+        device_entry(id)?.get_secret().map_err(err)?,
+    ))?;
     unseal(&vk, CHECK_AAD, &file.header.check)?; // stale key from older vault fails here
     Ok(Open { vk, file, path })
 }
 
+/// Opens `id` (else first vault) at once if remembered.
 #[tauri::command]
-pub fn vault_status(app: AppHandle, vault: State<'_, Vault>) -> Result<&'static str, String> {
+pub fn vault_status(
+    app: AppHandle,
+    vault: State<'_, Vault>,
+    id: Option<String>,
+) -> Result<&'static str, String> {
     let mut guard = vault.0.lock().unwrap();
+    // Lock screen asks for another: open one is stale (failed step), not shown anywhere.
+    guard.take_if(|v| id.as_deref().is_some_and(|id| v.id() != id));
     if guard.is_none() {
-        let path = vault_path(&app)?;
-        if !path.exists() {
+        let dir = vault_dir(&app)?;
+        let ids = vault_ids(&dir);
+        let Some(first) = ids.first() else {
             return Ok("none");
-        }
-        *guard = quick_unlock(path).ok();
+        };
+        let id = id
+            .filter(|id| ids.contains(id))
+            .unwrap_or_else(|| first.clone());
+        *guard = quick_unlock(&dir, &id).ok();
     }
     Ok(guard.as_ref().map_or("locked", |_| "unlocked"))
+}
+
+#[derive(Serialize)]
+pub struct Created {
+    id: String,
+    code: String,
 }
 
 // Async: Argon2 ~1s, off UI thread.
@@ -585,43 +771,53 @@ pub fn vault_status(app: AppHandle, vault: State<'_, Vault>) -> Result<&'static 
 pub async fn vault_create(
     app: AppHandle,
     vault: State<'_, Vault>,
+    name: String,
     password: String,
     remember_device: bool,
-) -> Result<String, String> {
-    let path = vault_path(&app)?;
-    if path.exists() {
-        return Err("A vault already exists".into());
-    }
-    let (open, code) = create(path, &password, KDF)?;
-    remember(&open, remember_device);
-    vault.set(open);
-    Ok(code)
+) -> Result<Created, String> {
+    let (id, path) = next_vault(&vault_dir(&app)?);
+    let (mut open, code) = create(path.clone(), &password, KDF)?;
+    open.set_name(&name)?;
+    // Empty, code never shown.
+    vault
+        .set(open)
+        .inspect_err(|_| drop(fs::remove_file(&path)))?;
+    let _ = vault.with_same(&id, |v| {
+        remember(v, remember_device);
+        Ok(())
+    });
+    Ok(Created { id, code })
 }
 
 #[tauri::command]
 pub async fn vault_unlock(
     app: AppHandle,
     vault: State<'_, Vault>,
+    id: String,
     password: String,
     remember_device: bool,
 ) -> Result<(), String> {
-    let open = unlock(vault_path(&app)?, &password)?;
-    remember(&open, remember_device);
-    vault.set(open);
-    Ok(())
+    let open = unlock(vault_at(&vault_dir(&app)?, &id)?, &password)?;
+    vault.set(open)?;
+    vault.with_same(&id, |v| {
+        remember(v, remember_device);
+        Ok(())
+    })
 }
 
 #[tauri::command]
 pub async fn vault_recover(
     app: AppHandle,
     vault: State<'_, Vault>,
+    id: String,
     code: String,
     new_password: String,
 ) -> Result<(), String> {
-    let (open, auth) = recover(vault_path(&app)?, &code, &new_password)?;
+    let path = vault_at(&vault_dir(&app)?, &id)?;
+    let (open, auth) = recover(path, &code, &new_password)?;
     let sync = open.sync_target()?;
     let header = open.header().clone();
-    vault.set(open);
+    vault.set(open)?;
     if let Some((url, token, _)) = sync {
         crate::sync::put_header(&url, &token, &auth, &header)
             .await
@@ -632,31 +828,36 @@ pub async fn vault_recover(
     Ok(())
 }
 
-/// Wipes vault key from memory and OS keychain.
+/// Wipes vault key from memory and OS keychain. Tunnels, terminals and monitor connections end
+/// too: next vault opened may be another.
 #[tauri::command]
-pub fn vault_lock(vault: State<'_, Vault>) {
+pub fn vault_lock(
+    vault: State<'_, Vault>,
+    running: State<'_, crate::forwards::Running>,
+    sessions: State<'_, crate::ssh::Sessions>,
+    watched: State<'_, crate::metrics::Watched>,
+) {
     if let Some(open) = vault.0.lock().unwrap().take() {
         remember(&open, false);
     }
+    running.stop_all();
+    sessions.clear();
+    watched.clear();
 }
 
-/// Needs master password. Erases local vault and keychain key; Worker copy untouched, next
-/// run can rejoin. Caller restarts app so sessions, tunnels opened with old vault die.
+/// Needs master password. Erases open vault's file and keychain key; Worker copy untouched,
+/// can rejoin. Caller restarts app.
 #[tauri::command]
-pub async fn vault_erase(
-    app: AppHandle,
-    vault: State<'_, Vault>,
-    password: String,
-) -> Result<(), String> {
-    let path = vault_path(&app)?;
-    if !path.exists() {
-        return Ok(());
-    }
-    let open = unlock(path.clone(), &password)?; // wrong password: nothing touched
+pub async fn vault_erase(vault: State<'_, Vault>, password: String) -> Result<(), String> {
+    let (id, header) = vault.with(|v| Ok((v.id(), v.file.header.clone())))?;
+    header.open(&password)?; // wrong password: nothing touched
+    let open = (vault.0.lock().unwrap())
+        .take_if(|v| v.id() == id)
+        .ok_or("The vault was locked")?;
     remember(&open, false);
-    vault.0.lock().unwrap().take();
-    let _ = fs::remove_file(path.with_extension("json.tmp"));
-    fs::remove_file(&path).map_err(err)
+    let _ = fs::remove_file(open.path.with_extension("json.tmp"));
+    let _ = fs::remove_dir_all(open.blob_dir());
+    fs::remove_file(&open.path).map_err(err)
 }
 
 #[tauri::command]
@@ -817,5 +1018,61 @@ mod tests {
         assert_eq!(open.skipped(), ["history"]);
         assert_eq!(open.sync_target().unwrap().unwrap().2, 5);
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn vault_files_and_ids() {
+        let dir = std::env::temp_dir().join(format!("lynxterm-ids-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(next_vault(&dir).0, "vault");
+        for junk in [
+            "vault.json",
+            "vault-ab12.json",
+            "vault.json.tmp",
+            "vault-.json",
+            "vault copy.json",
+            "notes.txt",
+        ] {
+            fs::write(dir.join(junk), "{}").unwrap();
+        }
+        assert_eq!(vault_ids(&dir), ["vault", "vault-ab12"]);
+        assert!(vault_at(&dir, "vault-ab12").is_ok());
+        for id in ["../x", "x", "vault.json", "vault-", "vault copy", ""] {
+            assert!(vault_at(&dir, id).is_err(), "{id}");
+        }
+
+        let (id, path) = next_vault(&dir);
+        assert!(id.starts_with("vault-") && id.len() == 38);
+        let (mut open, _) = create(path, "correct horse battery", FAST).unwrap();
+        assert_eq!(open.id(), id);
+        open.set_name(" Work ").unwrap();
+        let header = open.header().clone();
+        open.connect_sync("https://w.example".into(), "token", header)
+            .unwrap();
+        let listed = vaults(&dir, Some(&id)); // unreadable "{}" files skipped
+        assert_eq!(listed.len(), 1);
+        let v = &listed[0];
+        assert!(v.open && v.name == "Work" && v.url.as_deref() == Some("https://w.example"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn another_vault_cannot_replace_the_open_one() {
+        let (a, b) = (temp("one"), temp("two"));
+        let vault = Vault::default();
+        let open = |p: &PathBuf| create(p.clone(), "correct horse battery", FAST).unwrap().0;
+        vault.set(open(&a)).unwrap();
+        let id = vault.id().unwrap();
+        assert!(vault.set(open(&b)).is_err());
+        assert!(
+            vault
+                .set(unlock(a.clone(), "correct horse battery").unwrap())
+                .is_ok()
+        );
+        assert!(vault.with_same(&id, |_| Ok(())).is_ok());
+        assert!(vault.with_same("vault-other", |_| Ok(())).is_err());
+        for p in [a, b] {
+            let _ = fs::remove_file(p);
+        }
     }
 }

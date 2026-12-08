@@ -12,6 +12,7 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 - SSH terminal with tabs and split panes, SFTP, snippets and port forwarding
 - Live server monitoring (CPU, memory, disk, load, network) with alert rules
 - Hosts, groups, keys, known hosts and command history, all in one encrypted vault
+- Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers
 - Services: see what's installed on each server, install Node, Bun, Deno, Rust, Go or PHP with one click, or write your own install and health-check scripts
 - Sync between your devices through your own Worker, on Cloudflare's free plan
@@ -49,15 +50,23 @@ The macOS and Windows builds aren't signed with a paid certificate yet, so the f
 
 ## Sync
 
-Sync runs through a Worker with a D1 database that you deploy to your own Cloudflare account. In the app, open Settings -> Sync, copy the enrolment token, deploy, and paste the Worker's URL. Other devices join with the URL and your master password.
+Sync runs through a Worker with a D1 database and an R2 bucket that you deploy to your own Cloudflare account. In the app, open Settings -> Sync, copy the enrolment token, turn on R2 in the Cloudflare dashboard, deploy, and paste the Worker's URL. Other devices join with the URL and your master password.
+
+R2 keeps the images in your notes and is free up to 10 GB, though Cloudflare may ask for a payment method to turn it on. To deploy without it, remove the `r2_buckets` line from `wrangler.jsonc` in the repository the Deploy button creates; everything but images still syncs.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/LynxTR/lynxterm/tree/main/apps/vault-worker)
 
 Once all your devices are in, add a variable `NEW_DEVICES` set to `off` to the Worker on Cloudflare, so nobody else can try to sign in.
 
+Coming from 0.x with a Worker already deployed? See [Upgrading to 2.0](docs/upgrade-2.0.md) to connect R2 for images.
+
+### Update your Worker
+
+When the app says your Worker is out of date, open the GitHub repository the Deploy button created for you (on Cloudflare: your Worker, Settings, Build), replace `src/index.ts` with the latest [`apps/vault-worker/src/index.ts`](apps/vault-worker/src/index.ts), and commit. Cloudflare deploys it in a minute or two. Leave `wrangler.jsonc` as it is unless a release asks you to add a line, as [2.0](docs/upgrade-2.0.md) does for R2.
+
 ## Security
 
-Everything is encrypted on your devices before it leaves them. The Worker stores ciphertext, revision numbers and hashed device tokens. It never sees your master password, your keys or your hostnames.
+Everything is encrypted on your devices before it leaves them. The Worker stores ciphertext, revision numbers and hashed device tokens, and R2 holds note images sealed the same way. It never sees your master password, your keys or your hostnames.
 
 - Your master password goes through Argon2id (64 MiB, 3 passes) and gives a wrap key and a separate auth key. Only the auth key is sent, to prove the password.
 - A random vault key encrypts every item with XChaCha20-Poly1305.
@@ -89,7 +98,8 @@ To run the Worker locally, copy `apps/vault-worker/.dev.vars.example` to `.dev.v
 ## Layout
 
 - `apps/desktop`: the app, a Nuxt UI frontend with a Rust backend in `src-tauri`
-- `apps/vault-worker`: the sync Worker (Cloudflare Workers and D1)
+- `apps/vault-worker`: the sync Worker (Cloudflare Workers, D1 and R2)
+- `docs/upgrade-2.0.md`: what to do when upgrading from 0.x
 - `brand`: logos
 - `docs/screenshots`: the pictures in this README, taken from the sample data in `pnpm -C apps/desktop dev`
 

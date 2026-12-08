@@ -38,6 +38,11 @@ impl Sessions {
             .map(|(_, handle)| handle.clone())
             .ok_or_else(|| "That session has ended".into())
     }
+
+    /// Dropped senders end each session loop, which disconnects.
+    pub fn clear(&self) {
+        self.open.lock().unwrap().clear();
+    }
 }
 
 pub struct Client {
@@ -210,6 +215,7 @@ pub async fn ssh_open(
     on_data: Channel<InvokeResponseBody>,
     command: Option<String>,
 ) -> Result<u32, String> {
+    let vault_id = vault.id()?;
     let session = connect(&vault, &host, port, &user, &password, &key_id, trust).await?;
     let mut channel = session.channel_open_session().await.map_err(describe)?;
     channel
@@ -224,11 +230,15 @@ pub async fn ssh_open(
     let id = sessions.next.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = unbounded_channel();
     let session = Arc::new(session);
-    sessions
-        .open
-        .lock()
-        .unwrap()
-        .insert(id, (tx, session.clone()));
+    // Inside vault lock: Lock clears it, or it was locked meanwhile and dropping disconnects.
+    vault.with_same(&vault_id, |_| {
+        sessions
+            .open
+            .lock()
+            .unwrap()
+            .insert(id, (tx, session.clone()));
+        Ok(())
+    })?;
 
     tauri::async_runtime::spawn(async move {
         loop {

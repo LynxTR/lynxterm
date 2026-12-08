@@ -19,13 +19,8 @@
 }
 
 /* Hidden first 150ms: quick answer never flashes. */
-@keyframes lt-late {
-  from {
-    opacity: 0;
-  }
-}
 .lt-late {
-  animation: lt-late 0s 150ms backwards;
+  animation: lt-fade 0s 150ms backwards;
 }
 
 @theme {
