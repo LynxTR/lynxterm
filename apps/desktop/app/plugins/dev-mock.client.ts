@@ -26,6 +26,7 @@ export default defineNuxtPlugin(() => {
     tags: string[] = [],
   ) => ({ id, name, group, host: ip, port: 22, user, keyId: "k1", os, tags });
   const shells: ((typed: string) => void)[] = [];
+  const shellHost: Record<number, string> = {};
   const tails: number[] = [];
   // ?vault=none: first run (welcome, vault, sync, hosts). ?vault=locked: unlock screen.
   const params = new URLSearchParams(location.search);
@@ -61,6 +62,22 @@ export default defineNuxtPlugin(() => {
     if (i >= 0) list[i] = saved;
     else list.push(saved);
     return saved.id;
+  };
+  // Sample output for README screenshots.
+  const canned: Record<string, string> = {
+    "docker compose ps": [
+      "NAME          STATUS",
+      "app-api-1     Up 4 seconds (healthy)",
+      "app-redis-1   Up 3 days",
+      "app-web-1     Up 3 days",
+      "",
+    ].join("\r\n"),
+    "du -h /backup/*": [
+      "702M  /backup/db-2026-12-08.sql.gz",
+      "705M  /backup/db-2026-12-09.sql.gz",
+      "709M  /backup/db-2026-12-10.sql.gz",
+      "",
+    ].join("\r\n"),
   };
   const data: Record<string, unknown> = {
     vaults_list: () => vaults.map((v) => ({ ...v, open: v.id === openId })),
@@ -398,7 +415,16 @@ export default defineNuxtPlugin(() => {
       if (password === "wrong") throw "Wrong master password";
       signedOut = false;
     },
-    ssh_open: ({ onData, command }: { onData: Channel<ArrayBuffer>; command?: string }) => {
+    ssh_open: ({
+      onData,
+      command,
+      host,
+    }: {
+      onData: Channel<ArrayBuffer>;
+      command?: string;
+      host: string;
+    }) => {
+      shellHost[shells.length + 1] = host;
       const echo = (text: string) =>
         onData.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
       // Service action: prints, then ends (empty frame), like a real command.
@@ -430,7 +456,7 @@ export default defineNuxtPlugin(() => {
         if (!setUp) return echo(`\r\n${prompt}`);
         if (!cmd) return echo(`\r\n${hooked(osc("133;D"))}`);
         const status = cmd === "false" ? 1 : 0;
-        echo(`\r\n${osc("133;C")}${status ? "" : `${cmd}: done\r\n`}`);
+        echo(`\r\n${osc("133;C")}${status ? "" : (canned[cmd] ?? `${cmd}: done\r\n`)}`);
         setTimeout(
           () => echo(hooked(`${osc(`133;D;${status}`)}\r\n`)),
           cmd === "sleep" ? 1500 : 40,
@@ -442,9 +468,20 @@ export default defineNuxtPlugin(() => {
     },
     ssh_write: ({ id, data: typed }: { id: number; data: string }) => shells[id]?.(typed),
     ssh_commands: ["git", "docker", "systemctl", "journalctl", "dotnet"],
-    sftp_list: ({ path }: { path: string }) => {
+    sftp_list: ({ id, path }: { id: number; path: string }) => {
       const dir = (name: string) => ({ name, isDir: true, size: 0 });
+      const file = (name: string, size: number) => ({ name, isDir: false, size });
       const at = path || "/root";
+      if (shellHost[id]?.startsWith("192.168.") && at === "/root")
+        return {
+          path: at,
+          entries: [
+            dir("backup"),
+            dir("scripts"),
+            file(".bashrc", 3771),
+            file("db-2026-12-10.sql.gz", 743_000_000),
+          ],
+        };
       return at === "/"
         ? { path: at, entries: ["bin", "etc", "home", "root", "usr", "var"].map(dir) }
         : {

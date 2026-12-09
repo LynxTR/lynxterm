@@ -9,10 +9,11 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 
 ## Features
 
-- SSH terminal with tabs and split panes, SFTP, snippets and port forwarding
+- SSH terminal with tabs you drag to reorder, split panes that can mix hosts, snippets and port forwarding
+- SFTP with download and upload progress, and copying files straight from one server to another
 - Live server monitoring (CPU, memory, disk, load, network) with alert rules
 - Logs: tail any file on a server live, with repeated and similar lines folded into patterns you can expand, search, filter by level or hide
-- Hosts, groups, keys, known hosts and command history, all in one encrypted vault
+- Hosts, groups, keys, known hosts and command history, all in one encrypted vault. Show or copy any private key once the vault is open
 - Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers
 - Services: see what's installed on each server, install Node, Bun, Deno, Rust, Go or PHP with one click, or write your own install and health-check scripts
@@ -30,6 +31,15 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
     <td><img src="docs/screenshots/sync.webp" alt="Sync settings"></td>
   </tr>
 </table>
+
+## Terminal and SFTP
+
+![Two hosts in one tab, copying a file between them](docs/screenshots/sftp.webp)
+
+- Drag a tab to reorder it. Drop it on the terminal to split it into the tab you're on, even when the two are different hosts. Each pane has a button to move it back to its own tab, and Ctrl+D (Cmd+D on macOS) adds another pane.
+- In SFTP, a click selects a file. Double click, Enter or the download button saves it to your Downloads folder, with progress on the row and at the bottom.
+- Pick a second open session under the file list and drag files between the two hosts. The copy streams through your computer, so the servers never need to reach each other. Files dropped from your desktop upload to whichever list you drop them on.
+- Uploads and copies never overwrite a file that's already there.
 
 ## Services
 
