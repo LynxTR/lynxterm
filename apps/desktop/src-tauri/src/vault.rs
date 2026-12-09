@@ -346,11 +346,16 @@ pub fn new_id() -> String {
     HEXLOWER.encode(&<[u8; 16]>::generate())
 }
 
-/// Empty: new item, fresh id. Else letters and digits only.
+/// Outside ids name vault entries, maybe files: letters and digits only.
+pub fn is_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Empty: new item, fresh id. Else must pass `is_id`.
 pub fn ensure_id(id: &mut String) -> Result<(), String> {
     if id.is_empty() {
         *id = new_id();
-    } else if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+    } else if !is_id(id) {
         return Err("Not a saved item".into());
     }
     Ok(())
@@ -359,12 +364,15 @@ pub fn ensure_id(id: &mut String) -> Result<(), String> {
 /// Outside id: letters and digits only. Names vault entry, maybe file.
 #[macro_export]
 macro_rules! kind_commands {
-    ($list:ident, $save:ident($arg:ident): $ty:ident, $kind:expr) => {
+    ($list:ident: $ty:ident, $kind:expr) => {
         #[tauri::command]
         pub fn $list(vault: tauri::State<'_, $crate::vault::Vault>) -> Result<Vec<$ty>, String> {
             let items = vault.with(|v| v.list::<$ty>($kind))?;
             Ok(items.into_iter().map(|(id, x)| $ty { id, ..x }).collect())
         }
+    };
+    ($list:ident, $save:ident($arg:ident): $ty:ident, $kind:expr) => {
+        $crate::kind_commands!($list: $ty, $kind);
 
         #[tauri::command]
         pub fn $save(
@@ -463,6 +471,14 @@ impl Open {
             item.dirty = true;
         }
         write(&self.path, &self.file)
+    }
+
+    /// Sync conflict can leave twin items: keep first, drop rest, new id if none.
+    pub fn fold(&mut self, ids: &[String]) -> Result<String, String> {
+        for twin in ids.iter().skip(1) {
+            self.delete(twin)?;
+        }
+        Ok(ids.first().cloned().unwrap_or_else(new_id))
     }
 
     pub fn sync_state(&self, id: &str) -> (u64, bool) {
@@ -629,10 +645,7 @@ pub fn vault_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn is_vault_id(id: &str) -> bool {
-    id == "vault"
-        || id
-            .strip_prefix("vault-")
-            .is_some_and(|hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_alphanumeric()))
+    id == "vault" || id.strip_prefix("vault-").is_some_and(is_id)
 }
 
 /// Vault files in app data dir, first vault first.
@@ -870,24 +883,38 @@ pub fn item_delete(vault: State<'_, Vault>, id: String) -> Result<(), String> {
     vault.with(|v| v.delete(&id))
 }
 
+/// Test file, removed on drop (panics too).
+#[cfg(test)]
+pub(crate) struct TempFile(pub PathBuf);
+#[cfg(test)]
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Fresh fast vault: password "correct horse battery".
+#[cfg(test)]
+pub(crate) fn temp_vault(name: &str) -> (Open, String, TempFile) {
+    let path = std::env::temp_dir().join(format!("lynxterm-{name}-{}.json", std::process::id()));
+    let (open, code) = create(path.clone(), "correct horse battery", FAST).unwrap();
+    (open, code, TempFile(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("lynxterm-{name}-{}.json", std::process::id()))
-    }
-
     #[test]
     fn create_unlock_recover() {
-        let path = temp("vault");
-        let (mut open, code) = create(path.clone(), "correct horse battery", FAST).unwrap();
+        let (mut open, code, file) = temp_vault("vault");
+        let path = &file.0;
         open.put("a", "host", &"secret value").unwrap();
 
         assert!(unlock(path.clone(), "wrong password!!").is_err());
         let open = unlock(path.clone(), "correct horse battery").unwrap();
         assert_eq!(open.get::<String>("a").unwrap(), "secret value");
-        assert!(!fs::read_to_string(&path).unwrap().contains("secret value"));
+        assert!(!fs::read_to_string(path).unwrap().contains("secret value"));
 
         assert!(recover(path.clone(), "AAAA-AAAA", "new password here").is_err());
         recover(path.clone(), &code.to_lowercase(), "new password here").unwrap();
@@ -897,13 +924,11 @@ mod tests {
         open.delete("a").unwrap();
         assert!(open.get::<String>("a").is_err());
         assert!(open.list::<String>("host").unwrap().is_empty());
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn sync_conflict_keeps_both_and_foreign_vault_is_refused() {
-        let path = temp("sync");
-        let (mut open, _) = create(path.clone(), "correct horse battery", FAST).unwrap();
+        let (mut open, _, _file) = temp_vault("sync");
         open.put("a", "host", &"v1").unwrap();
         let pushed = open.dirty();
         let accepted = vec![WireItem {
@@ -931,20 +956,17 @@ mod tests {
         values.sort();
         assert_eq!(values, ["ours", "theirs"]);
 
-        let other = temp("other");
-        let (stranger, _) = create(other.clone(), "another password", FAST).unwrap();
+        let (stranger, _, _other) = temp_vault("other");
         assert!(
             open.apply_pull(Some(stranger.header().clone()), vec![])
                 .is_err()
         );
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_file(other);
     }
 
     #[test]
     fn worker_headers_keep_the_recovery_part_and_strong_settings() {
-        let path = temp("forged");
-        let (mut open, code) = create(path.clone(), "correct horse battery", FAST).unwrap();
+        let (mut open, code, file) = temp_vault("forged");
+        let path = &file.0;
         let mut changed = open.header().clone();
         set_password(&mut changed, &open.vk, "new password here").unwrap();
         open.apply_pull(Some(changed.clone()), vec![]).unwrap();
@@ -974,13 +996,11 @@ mod tests {
 
         assert!(unlock(path.clone(), "new password here").is_ok());
         assert!(recover(path.clone(), &code, "another password").is_ok());
-        let _ = fs::remove_file(path);
     }
 
     #[test]
     fn skipped_kinds_stay_local_until_turned_back_on() {
-        let path = temp("skip");
-        let (mut open, _) = create(path.clone(), "correct horse battery", FAST).unwrap();
+        let (mut open, _, _file) = temp_vault("skip");
         let header = open.header().clone();
         open.connect_sync("https://w.example".into(), "token", header)
             .unwrap();
@@ -1016,7 +1036,6 @@ mod tests {
             .unwrap();
         assert_eq!(open.skipped(), ["history"]);
         assert_eq!(open.sync_target().unwrap().unwrap().2, 5);
-        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -1057,21 +1076,17 @@ mod tests {
 
     #[test]
     fn another_vault_cannot_replace_the_open_one() {
-        let (a, b) = (temp("one"), temp("two"));
+        let ((one, _, a), (two, _, _b)) = (temp_vault("one"), temp_vault("two"));
         let vault = Vault::default();
-        let open = |p: &PathBuf| create(p.clone(), "correct horse battery", FAST).unwrap().0;
-        vault.set(open(&a)).unwrap();
+        vault.set(one).unwrap();
         let id = vault.id().unwrap();
-        assert!(vault.set(open(&b)).is_err());
+        assert!(vault.set(two).is_err());
         assert!(
             vault
-                .set(unlock(a.clone(), "correct horse battery").unwrap())
+                .set(unlock(a.0.clone(), "correct horse battery").unwrap())
                 .is_ok()
         );
         assert!(vault.with_same(&id, |_| Ok(())).is_ok());
         assert!(vault.with_same("vault-other", |_| Ok(())).is_err());
-        for p in [a, b] {
-            let _ = fs::remove_file(p);
-        }
     }
 }

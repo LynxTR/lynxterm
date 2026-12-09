@@ -174,12 +174,8 @@ async fn handle<R: Runtime>(app: &AppHandle<R>, req: Request<Incoming>) -> Respo
 
 /// Web pages send Origin: only local tools (MCP inspector) let through, still need token.
 fn local_origin(origin: &str) -> bool {
-    let host = origin.split_once("://").map_or("", |(_, rest)| rest);
-    let host = match host.rsplit_once(':') {
-        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
-        _ => host,
-    };
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    reqwest::Url::parse(origin)
+        .is_ok_and(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
 }
 
 fn check<B>(req: &Request<B>, token: &str) -> Result<(), u16> {
@@ -593,11 +589,7 @@ mod tests {
             assert_eq!(reply["result"]["isError"], true);
             assert_eq!(reply["result"]["content"][0]["text"], "The vault is locked");
 
-            let path =
-                std::env::temp_dir().join(format!("lynxterm-mcp-{}.json", std::process::id()));
-            let (mut open, _) =
-                crate::vault::create(path.clone(), "correct horse battery", crate::vault::FAST)
-                    .unwrap();
+            let (mut open, _, _file) = crate::vault::temp_vault("mcp");
             let host = json!({ "host": "h", "port": 22, "user": "u", "keyId": "", "password": "hunter22x" });
             open.put("h1", crate::hosts::KIND, &host).unwrap();
             handle.state::<Vault>().set(open).unwrap();
@@ -611,8 +603,29 @@ mod tests {
             let unknown = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                 "params": { "name": "type_into", "arguments": {} } });
             assert_eq!(post(TOKEN, unknown).await.1["error"]["code"], -32602);
-            let _ = std::fs::remove_file(path);
         });
+    }
+
+    #[test]
+    fn only_local_origins() {
+        for ok in [
+            "http://localhost:6274",
+            "http://127.0.0.1",
+            "http://[::1]:80",
+            "http://LOCALHOST",
+        ] {
+            assert!(local_origin(ok), "{ok}");
+        }
+        for bad in [
+            "null",
+            "",
+            "http://localhost.evil.com",
+            "https://evil.com",
+            "localhost",
+            "http://127.0.0.1.nip.io",
+        ] {
+            assert!(!local_origin(bad), "{bad}");
+        }
     }
 
     #[test]

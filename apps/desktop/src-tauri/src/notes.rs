@@ -87,7 +87,7 @@ async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response, String>
         .timeout(TRANSFER)
         .send()
         .await
-        .map_err(|e| format!("Can't reach your Worker: {e}"))?;
+        .map_err(crate::sync::unreachable)?;
     if res.status().is_success() {
         return Ok(res);
     }
@@ -127,11 +127,7 @@ pub async fn upload_pending(vault: &Vault, vault_id: &str) {
     }
 }
 
-#[tauri::command]
-pub fn notes_list(vault: State<'_, Vault>) -> Result<Vec<Note>, String> {
-    let items = vault.with(|v| v.list::<Note>(KIND))?;
-    Ok(items.into_iter().map(|(id, n)| Note { id, ..n }).collect())
-}
+crate::kind_commands!(notes_list: Note, KIND);
 
 #[tauri::command]
 pub async fn note_save(vault: State<'_, Vault>, mut note: Note) -> Result<String, String> {
@@ -229,9 +225,7 @@ mod tests {
 
     #[test]
     fn only_images_no_note_uses_go() {
-        let path = std::env::temp_dir().join(format!("lynxterm-notes-{}.json", std::process::id()));
-        let (mut open, _) =
-            vault::create(path.clone(), "correct horse battery", vault::FAST).unwrap();
+        let (mut open, _, _file) = vault::temp_vault("notes");
         let (shared, own) = (new_id(), new_id());
         let note = |id: &str, images: &[&str]| -> Note {
             serde_json::from_value(serde_json::json!({
@@ -252,6 +246,5 @@ mod tests {
             open.open_blob(&new_id(), &sealed).is_err(),
             "bound to its id"
         );
-        let _ = std::fs::remove_file(path);
     }
 }

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { SshTarget } from "~/components/SshTerminal.vue";
-import type { Level, logBook } from "~/composables/logBook";
+import { LEVELS, type Level, type logBook } from "~/composables/logBook";
 
 type Args = { id?: unknown; lines?: unknown; level?: unknown; patterns?: unknown; topic?: unknown };
 type Ask = { id: number; tool: string; args?: Args | null };
@@ -66,8 +66,6 @@ function services(target: SshTarget): Reply {
   // Hidden per field: a key block with no end line would eat the rest of the JSON.
   return { text: JSON.stringify({ host: hostName(h), services: list }, null, 2) };
 }
-
-const LEVELS: Level[] = ["error", "warn", "info", "debug"];
 
 function readLog(args?: Args | null): Reply {
   const log = sharedLog.value;

@@ -43,7 +43,6 @@ const intoGroup = ref(true);
 const busy = ref(false);
 const notAServer = (h: ConfigHost) =>
   /(^|\.)(github\.com|gitlab\.com|bitbucket\.org)$/.test(h.host);
-const keyName = (path: string) => path.split("/").pop() || path;
 
 watch(step, async (s) => {
   if (s !== "hosts") return;
@@ -71,10 +70,14 @@ async function importHosts() {
       try {
         keyIds.set(
           path,
-          await invoke<string>("key_import", { name: keyName(path), source: path, passphrase: "" }),
+          await invoke<string>("key_import", {
+            name: baseName(path),
+            source: path,
+            passphrase: "",
+          }),
         );
       } catch {
-        failed.push(keyName(path));
+        failed.push(baseName(path));
       }
     }
     if (intoGroup.value) await ensureGroup("Imported");
@@ -165,7 +168,11 @@ function finish() {
           </span>
           <UBadge
             :label="
-              notAServer(h) ? 'not a server' : h.identityFile ? keyName(h.identityFile) : 'password'
+              notAServer(h)
+                ? 'not a server'
+                : h.identityFile
+                  ? baseName(h.identityFile)
+                  : 'password'
             "
             size="sm"
             class="font-mono"

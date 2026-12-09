@@ -81,18 +81,17 @@ pub fn password_open(vault: State<'_, Vault>, id: String) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::{FAST, create};
+    use crate::vault::temp_vault;
 
     #[test]
     fn password_stays_in_the_vault_unless_revealed() {
         use tauri::Manager;
-        let path = std::env::temp_dir().join(format!("lynxterm-pw-{}.json", std::process::id()));
         let app = tauri::test::mock_builder()
             .manage(Vault::default())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let vault = app.state::<Vault>();
-        let (mut open, _) = create(path.clone(), "correct horse battery", FAST).unwrap();
+        let (mut open, _, _file) = temp_vault("pw");
         open.put(
             "h1",
             "host",
@@ -118,8 +117,6 @@ mod tests {
         password_save(vault.clone(), listed).unwrap();
         assert_eq!(password_reveal(vault.clone(), id).unwrap(), "hunter2");
         assert!(password_reveal(vault, "h1".into()).is_err());
-
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]

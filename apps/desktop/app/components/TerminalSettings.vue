@@ -21,13 +21,17 @@ async function integrate(h: SavedHost, remove: boolean) {
   }
   busy.value = h.id!;
   try {
-    await invoke("shell_integration_host", { hostId: h.id, password: password.value, remove });
+    await logged(
+      h,
+      {
+        kind: "integration",
+        title: remove ? "Removed shell integration" : "Installed shell integration",
+        detail: "~/.bashrc, ~/.zshrc",
+      },
+      `Shell integration ${remove ? "removal" : "install"} failed`,
+      () => invoke("shell_integration_host", { hostId: h.id, password: password.value, remove }),
+    );
     setIn("integratedHosts", hostKey(h), !remove);
-    logActivity(h, {
-      kind: "integration",
-      title: remove ? "Removed shell integration" : "Installed shell integration",
-      detail: "~/.bashrc, ~/.zshrc",
-    });
     asking.value = null;
     toast.add({
       title: remove ? `Removed from ${hostName(h)}` : `Installed on ${hostName(h)}`,
@@ -38,12 +42,6 @@ async function integrate(h: SavedHost, remove: boolean) {
     });
   } catch (e) {
     toast.add({ title: `Could not change ${hostName(h)}`, description: String(e), color: "error" });
-    logActivity(h, {
-      kind: "integration",
-      title: `Shell integration ${remove ? "removal" : "install"} failed`,
-      detail: String(e),
-      ok: false,
-    });
   } finally {
     busy.value = "";
     password.value = "";

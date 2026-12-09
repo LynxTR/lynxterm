@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::ssh::{self, Sessions};
-use crate::vault::{Vault, new_id};
+use crate::vault::Vault;
 
 const KIND: &str = "history";
 const MAX_COMMANDS: usize = 500;
@@ -38,10 +38,7 @@ pub fn history_save(
             .filter(|(_, h)| h.host_key == host_key)
             .map(|(id, _)| id)
             .collect();
-        let id = ids.first().cloned().unwrap_or_else(new_id);
-        for twin in ids.iter().skip(1) {
-            v.delete(twin)?;
-        }
+        let id = v.fold(&ids)?;
         v.put(&id, KIND, &History { host_key, commands })
     })
 }

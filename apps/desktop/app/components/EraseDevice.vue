@@ -15,23 +15,20 @@ function ask() {
   open.value = true;
 }
 
-async function erase() {
-  busy.value = true;
-  error.value = "";
-  try {
-    await invoke("vault_erase", { password: password.value });
-  } catch (e) {
-    error.value = String(e);
-    busy.value = false;
-    return;
-  }
-  // Settings and layout live in webview storage, outside vault: go with last vault only.
-  try {
-    if (!others.value) localStorage.clear();
-  } catch {}
-  // Restart ends sessions and tunnels opened with old vault.
-  await invoke("app_restart").catch(() => location.reload());
-}
+const erase = () =>
+  withBusy(
+    busy,
+    async () => {
+      await invoke("vault_erase", { password: password.value });
+      // Settings and layout live in webview storage, outside vault: go with last vault only.
+      try {
+        if (!others.value) localStorage.clear();
+      } catch {}
+      // Restart ends sessions and tunnels opened with old vault.
+      await invoke("app_restart").catch(() => location.reload());
+    },
+    error,
+  );
 </script>
 
 <template>

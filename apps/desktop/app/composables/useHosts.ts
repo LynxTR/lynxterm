@@ -59,17 +59,8 @@ export const hostSave = ({ id, name, group, host, port, user, keyId, os, tags }:
   });
 
 export function useHosts() {
-  const refresh = async () => {
-    hosts.value = await invoke<SavedHost[]>("hosts_list");
-  };
-
-  const save = async (h: SavedHost) => {
-    const id = savedHost(h)?.id;
-    await hostSave({ ...h, id });
-    await refresh();
-  };
-
-  const remove = (h: SavedHost) => invoke("item_delete", { id: h.id }).then(refresh);
-
+  const { refresh, remove } = vaultList(hosts, "host", hostName);
+  // Same user@host:port updates saved one: no twins.
+  const save = (h: SavedHost) => hostSave({ ...h, id: savedHost(h)?.id }).then(refresh);
   return { hosts, refresh, save, remove };
 }

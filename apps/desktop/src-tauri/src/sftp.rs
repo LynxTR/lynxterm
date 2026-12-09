@@ -38,6 +38,10 @@ async fn open(sessions: &Sessions, id: u32) -> Result<SftpSession, String> {
     SftpSession::new(channel.into_stream()).await.map_err(err)
 }
 
+fn base(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
 fn join(dir: &str, name: &str) -> String {
     format!("{}/{name}", dir.trim_end_matches('/'))
 }
@@ -136,10 +140,7 @@ pub async fn sftp_download(
     progress: Channel<u64>,
 ) -> Result<String, String> {
     // Name comes from server: plain file name only, no path tricks.
-    let name: String = path
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
+    let name: String = base(&path)
         .chars()
         .filter(|c| !c.is_control() && !"/\\:".contains(*c))
         .collect();
@@ -194,7 +195,7 @@ pub async fn sftp_copy(
     dir: String,
     progress: Channel<u64>,
 ) -> Result<(), String> {
-    let name = path.rsplit('/').next().unwrap_or_default().to_string();
+    let name = base(&path).to_string();
     let src = open(&sessions, from).await?;
     if src.metadata(path.clone()).await.map_err(err)?.is_dir() {
         return Err("Folders can't be copied yet, only files".into());

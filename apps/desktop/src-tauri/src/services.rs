@@ -107,7 +107,7 @@ fn script_for(vault: &Vault, id: &str) -> Result<(String, String), String> {
             .ok_or_else(|| "Unknown service".to_owned())?;
         return Ok((text.to_string(), format!("builtin-{name}")));
     }
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if !crate::vault::is_id(id) {
         return Err("Unknown service".into());
     }
     let service: Service = vault.with(|v| v.get(id))?;

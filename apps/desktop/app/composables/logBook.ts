@@ -1,6 +1,7 @@
 /** Live log lines folded into patterns: mask variables, exact key first, then same-length
  *  fuzzy merge (Drain without its tree). */
-export type Level = "error" | "warn" | "info" | "debug";
+export const LEVELS = ["error", "warn", "info", "debug"] as const;
+export type Level = (typeof LEVELS)[number];
 
 export interface Group {
   id: number;

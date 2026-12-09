@@ -71,17 +71,7 @@ const strength = computed(() => {
 });
 const strengthText = ["", "Too short", "Weak", "Good", "Strong. A sentence beats symbols."];
 
-async function run(fn: () => Promise<unknown>) {
-  busy.value = true;
-  error.value = "";
-  try {
-    await fn();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    busy.value = false;
-  }
-}
+const run = (fn: () => Promise<unknown>) => withBusy(busy, fn, error);
 function go(s: Screen) {
   error.value = password.value = confirm.value = "";
   screen.value = s;

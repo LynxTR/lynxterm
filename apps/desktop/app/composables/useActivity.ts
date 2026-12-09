@@ -22,3 +22,21 @@ export function logActivity(
     .then(() => activityVersion.value++)
     .catch(() => {});
 }
+
+/** Logs `entry` when fn succeeds, `failed` with the error when it throws, then rethrows. */
+export async function logged<T>(
+  target: { user: string; host: string; port: number } | undefined,
+  entry: Omit<Activity, "at">,
+  failed: string,
+  fn: () => Promise<T>,
+) {
+  try {
+    const out = await fn();
+    if (target) logActivity(target, entry);
+    return out;
+  } catch (e) {
+    if (target)
+      logActivity(target, { kind: entry.kind, title: failed, detail: String(e), ok: false });
+    throw e;
+  }
+}

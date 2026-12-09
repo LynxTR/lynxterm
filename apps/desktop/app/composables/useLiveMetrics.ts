@@ -1,10 +1,10 @@
+import { promiseTimeout } from "@vueuse/core";
 import { invoke } from "@tauri-apps/api/core";
 
 type Target = { user: string; host: string; port: number };
 type Stream = { samples: Sample[]; error: string; viewers: number; running: boolean };
 
 const streams = reactive(new Map<string, Stream>());
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs fixed metrics.rs script: over open terminal if any, else background connection (saved
  *  key-based hosts only; passwords never stored). */
@@ -20,7 +20,7 @@ async function loop(s: Stream, h: Target) {
   s.running = true;
   while (s.viewers > 0) {
     if (document.hidden) {
-      await sleep(1000);
+      await promiseTimeout(1000);
       continue;
     }
     try {
@@ -31,7 +31,7 @@ async function loop(s: Stream, h: Target) {
       ensureHistory(h);
     } catch (e) {
       s.error = String(e);
-      await sleep(5000);
+      await promiseTimeout(5000);
     }
   }
   s.running = false;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 
-const { keys, refresh } = useKeys();
+const { keys, refresh, remove: drop } = useKeys();
 const { hosts } = useHosts();
 const sync = useSync();
 const toast = useToast();
@@ -25,9 +25,7 @@ async function remove() {
       : "The key is removed from your vault on every device. Servers that trust it keep its public half.",
     detail: k.fingerprint,
   });
-  if (!ok) return;
-  await invoke("item_delete", { id: k.id });
-  await refresh();
+  if (ok) await drop(k.id);
 }
 
 const importOpen = ref(false);
@@ -43,7 +41,7 @@ async function openImport() {
 
 function pick(path: string) {
   form.source = path;
-  form.name ||= path.split("/").pop()!;
+  form.name ||= baseName(path);
 }
 
 const generateOpen = ref(false);

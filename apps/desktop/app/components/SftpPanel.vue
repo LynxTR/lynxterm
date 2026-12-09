@@ -50,7 +50,13 @@ async function run<T>(
   t: Omit<Transfer, "id" | "done" | "error">,
   cmd: string,
   args: Record<string, unknown>,
-  log: { target?: SshTarget; kind: Activity["kind"]; title: string; detail: string },
+  log: {
+    target?: SshTarget;
+    kind: Activity["kind"];
+    title: string;
+    detail: string;
+    failed: string;
+  },
 ) {
   const id = nextId++;
   transfers.value.push({ ...t, id, done: 0 });
@@ -58,26 +64,17 @@ async function run<T>(
   const progress = new Channel<number>();
   progress.onmessage = (n) => (live.done = n);
   const drop = () => (transfers.value = transfers.value.filter((x) => x.id !== id));
+  const { target, failed, ...entry } = log;
   try {
-    const out = await invoke<T>(cmd, { ...args, progress });
+    const out = await logged(target, entry, failed, () => invoke<T>(cmd, { ...args, progress }));
     live.done = live.total;
     setTimeout(drop, 1200);
-    if (log.target)
-      logActivity(log.target, { kind: log.kind, title: log.title, detail: log.detail });
     return out;
   } catch (e) {
     live.error = String(e);
-    if (log.target)
-      logActivity(log.target, {
-        kind: log.kind,
-        title: `${log.title} failed`,
-        detail: String(e),
-        ok: false,
-      });
   }
 }
 
-const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
 const dirOf = (p: string) => p.replace(/\/[^/]*$/, "") || "/";
 
 async function download(side: number, path: string, entry: Entry) {
@@ -86,7 +83,13 @@ async function download(side: number, path: string, entry: Entry) {
     { session, path, label: `Downloading ${entry.name}`, total: entry.size },
     "sftp_download",
     { id: session, path },
-    { target, kind: "download", title: `Downloaded ${entry.name}`, detail: `from ${dirOf(path)}` },
+    {
+      target,
+      kind: "download",
+      title: `Downloaded ${entry.name}`,
+      detail: `from ${dirOf(path)}`,
+      failed: `Download of ${entry.name} failed`,
+    },
   );
   if (saved)
     toast.add({ title: "Downloaded", description: saved, icon: "i-ph-download-simple-duotone" });
@@ -111,6 +114,7 @@ async function copy(from: number, path: string, entry: Entry) {
       kind: "upload",
       title: `Copied ${entry.name} to ${hostName(dst.target!)}`,
       detail: `${dirOf(path)} to ${dir}`,
+      failed: `Copy of ${entry.name} failed`,
     },
   );
   if (ok !== undefined) dst.view?.load();
@@ -125,36 +129,28 @@ const drag = ref<{
   y: number;
   over?: number;
 }>();
-let startX = 0;
-let startY = 0;
 const sideAt = (x: number, y: number) => {
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-sftp-side]");
   return el ? Number(el.dataset.sftpSide) : undefined;
 };
 function grab(from: number, e: PointerEvent, path: string, entry: Entry) {
-  if (e.button !== 0 || !peer.value) return;
-  [startX, startY] = [e.clientX, e.clientY];
-  const move = (m: PointerEvent) => {
-    if (!drag.value && Math.hypot(m.clientX - startX, m.clientY - startY) < 6) return;
-    drag.value = {
-      from,
-      path,
-      entry,
-      x: m.clientX,
-      y: m.clientY,
-      over: sideAt(m.clientX, m.clientY),
-    };
-  };
-  window.addEventListener("pointermove", move);
-  window.addEventListener(
-    "pointerup",
+  if (!peer.value) return;
+  pointerDrag(
+    e,
+    (m) =>
+      (drag.value = {
+        from,
+        path,
+        entry,
+        x: m.clientX,
+        y: m.clientY,
+        over: sideAt(m.clientX, m.clientY),
+      }),
     () => {
-      window.removeEventListener("pointermove", move);
       const d = drag.value;
       drag.value = undefined;
       if (d && d.over !== undefined && d.over !== d.from) copy(d.from, d.path, d.entry);
     },
-    { once: true },
   );
 }
 
@@ -182,7 +178,13 @@ onMounted(async () => {
           },
           "sftp_upload",
           { id: session, local, dir },
-          { target, kind: "upload", title: `Uploaded ${baseName(local)}`, detail: `to ${dir}` },
+          {
+            target,
+            kind: "upload",
+            title: `Uploaded ${baseName(local)}`,
+            detail: `to ${dir}`,
+            failed: `Upload of ${baseName(local)} failed`,
+          },
         ),
       ),
     );

@@ -21,21 +21,19 @@ const selected = ref("");
 
 async function load(to = path.value) {
   if (props.session === undefined) return;
-  loading.value = true;
-  error.value = "";
-  try {
-    const listing = await invoke<{ path: string; entries: Entry[] }>("sftp_list", {
-      id: props.session,
-      path: to,
-    });
-    if (listing.path !== path.value) selected.value = "";
-    path.value = listing.path;
-    entries.value = listing.entries;
-  } catch (e) {
-    error.value = String(e);
-  } finally {
-    loading.value = false;
-  }
+  await withBusy(
+    loading,
+    async () => {
+      const listing = await invoke<{ path: string; entries: Entry[] }>("sftp_list", {
+        id: props.session,
+        path: to,
+      });
+      if (listing.path !== path.value) selected.value = "";
+      path.value = listing.path;
+      entries.value = listing.entries;
+    },
+    error,
+  );
 }
 watch(
   () => props.session,

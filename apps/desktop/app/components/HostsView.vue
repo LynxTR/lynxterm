@@ -137,7 +137,7 @@ async function forget(h: SavedHost) {
   });
   if (!ok) return;
   if (selected.value === h.id) selected.value = null;
-  await remove(h);
+  await remove(h.id!);
 }
 
 async function copySsh(h: SavedHost) {

@@ -19,7 +19,7 @@ const current = ref<number | null>(null);
 const focusedPane = ref<number | null>(null);
 let nextKey = 0;
 /** Tab being dragged; merge: over terminal area, drop joins visible tab. */
-const tabDrag = ref<{ key: number; merge: boolean; moved: boolean } | null>(null);
+const tabDrag = ref<{ key: number; merge: boolean } | null>(null);
 
 const activeTab = computed(() => tabs.value.find((t) => t.key === current.value));
 const activePane = computed(

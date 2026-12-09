@@ -38,20 +38,19 @@ watch(status, async (s) => {
 const { tabs, current, closeTab, activePane, connect, runSnippet, moveTab, mergeTab, tabDrag } =
   useSessions();
 
-// Pointer drag, not HTML5: Tauri's file drop eats webview drag events on Windows.
-let dragX = 0;
 let justDragged = false;
-function tabDown(e: PointerEvent, key: number) {
-  if (e.button !== 0) return;
-  dragX = e.clientX;
-  window.addEventListener("pointermove", tabMove);
-  window.addEventListener("pointerup", tabUp, { once: true });
-  tabDrag.value = { key, merge: false, moved: false };
-}
-function tabMove(e: PointerEvent) {
-  const d = tabDrag.value;
-  if (!d || (!d.moved && Math.abs(e.clientX - dragX) < 6)) return;
-  d.moved = true;
+const tabDown = (e: PointerEvent, key: number) =>
+  pointerDrag(
+    e,
+    (m) => tabMove(m, (tabDrag.value ??= { key, merge: false })),
+    (moved) => {
+      const d = tabDrag.value;
+      tabDrag.value = null;
+      justDragged = moved;
+      if (d?.merge && current.value !== null) mergeTab(d.key, current.value);
+    },
+  );
+function tabMove(e: PointerEvent, d: { key: number; merge: boolean }) {
   const el = document.elementFromPoint(e.clientX, e.clientY);
   d.merge = current.value !== null && current.value !== d.key && !!el?.closest("[data-pane-drop]");
   const over = el?.closest<HTMLElement>("[data-tab]");
@@ -65,13 +64,6 @@ function tabMove(e: PointerEvent) {
     (from > to && e.clientX < r.left + r.width / 2)
   )
     moveTab(d.key, to);
-}
-function tabUp() {
-  window.removeEventListener("pointermove", tabMove);
-  const d = tabDrag.value;
-  tabDrag.value = null;
-  justDragged = !!d?.moved;
-  if (d?.merge && current.value !== null) mergeTab(d.key, current.value);
 }
 // Drag ends in click on tab: swallow it.
 const tabClick = (key: number) => justDragged || (current.value = key);
@@ -363,7 +355,7 @@ const syncDot = computed(
                   :data-tab="t.key"
                   :data-active="t.key === current || undefined"
                   class="tab group pr-2 pl-4 font-mono whitespace-nowrap"
-                  :class="tabDrag?.moved && tabDrag.key === t.key && 'opacity-60'"
+                  :class="tabDrag?.key === t.key && 'opacity-60'"
                 >
                   <button
                     role="tab"

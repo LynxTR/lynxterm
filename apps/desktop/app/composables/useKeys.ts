@@ -23,31 +23,14 @@ export async function installKey(
   opts: { hostId: string; password: string; useForHost: boolean },
 ) {
   const name = keys.value.find((k) => k.id === id)?.name ?? "";
-  const host = hostById(opts.hostId);
-  try {
-    await invoke("key_install", { id, ...opts });
-  } catch (e) {
-    if (host)
-      logActivity(host, {
-        kind: "key",
-        title: `Installing key ${name} failed`,
-        detail: String(e),
-        ok: false,
-      });
-    throw e;
-  }
-  logActivity(host!, {
-    kind: "key",
-    title: `Installed key ${name}`,
-    detail: "added to ~/.ssh/authorized_keys",
-  });
+  await logged(
+    hostById(opts.hostId),
+    { kind: "key", title: `Installed key ${name}`, detail: "added to ~/.ssh/authorized_keys" },
+    `Installing key ${name} failed`,
+    () => invoke("key_install", { id, ...opts }),
+  );
   await useHosts().refresh();
   return name;
 }
 
-export function useKeys() {
-  const refresh = async () => {
-    keys.value = await invoke<SshKey[]>("keys_list");
-  };
-  return { keys, refresh };
-}
+export const useKeys = () => ({ keys, ...vaultList(keys, "key") });

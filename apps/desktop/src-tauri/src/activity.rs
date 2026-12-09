@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::vault::{Open, Vault, new_id};
+use crate::vault::{Open, Vault};
 
 const KIND: &str = "activity";
 const MAX_ENTRIES: usize = 500;
@@ -51,10 +51,7 @@ pub fn activity_log(vault: State<'_, Vault>, host_key: String, entry: Entry) -> 
         all.push(entry);
         let excess = all.len().saturating_sub(MAX_ENTRIES);
         all.drain(..excess);
-        let id = ids.first().cloned().unwrap_or_else(new_id);
-        for twin in ids.iter().skip(1) {
-            v.delete(twin)?;
-        }
+        let id = v.fold(&ids)?;
         v.put(
             &id,
             KIND,

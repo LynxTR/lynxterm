@@ -1,3 +1,4 @@
+import { promiseTimeout } from "@vueuse/core";
 import { invoke } from "@tauri-apps/api/core";
 
 export const serviceTemplates = Object.entries(
@@ -165,7 +166,7 @@ export async function runAction(h: SavedHost, s: Service, fn: ServiceFunction) {
               (e) => e,
             );
             if (failed === undefined) break;
-            await new Promise((r) => setTimeout(r, 3000));
+            await promiseTimeout(3000);
           }
           if (failed !== undefined) {
             toast.add({

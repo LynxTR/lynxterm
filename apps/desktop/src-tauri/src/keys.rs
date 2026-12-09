@@ -122,10 +122,10 @@ pub async fn key_install(
     let stored: StoredKey = vault.with(|v| v.get(&id))?;
     let (mut host, session) = ssh::connect_saved(&vault, &host_id, &password).await?;
 
-    let line = stored.public_key.replace('\'', "'\\''"); // safe inside single quotes
+    let line = crate::logs::quote(&stored.public_key);
     let command = format!(
         "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
-         (grep -qxF '{line}' ~/.ssh/authorized_keys || echo '{line}' >> ~/.ssh/authorized_keys)"
+         (grep -qxF {line} ~/.ssh/authorized_keys || echo {line} >> ~/.ssh/authorized_keys)"
     );
     ssh::exec(&session, &command).await?;
     if use_for_host {

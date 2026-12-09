@@ -55,11 +55,7 @@ async function editHosts(
 }
 
 export function useGroups() {
-  const refresh = async () => {
-    groups.value = await invoke<Group[]>("groups_list");
-  };
-
-  const save = (group: Group) => invoke("group_save", { group }).then(refresh);
+  const { refresh, save, remove: drop } = vaultList(groups, "group");
 
   const ensure = async (name: string) => {
     if (!name || byName(name)) return;
@@ -79,9 +75,8 @@ export function useGroups() {
       () => ({ group: to }),
     );
     const old = byName(from);
-    if (old && byName(to)) await invoke("item_delete", { id: old.id });
-    else if (old) await invoke("group_save", { group: { ...old, name: to } });
-    await refresh();
+    if (old && byName(to)) await drop(old.id!);
+    else if (old) await save({ ...old, name: to });
   };
 
   const remove = async (name: string) => {
@@ -90,8 +85,7 @@ export function useGroups() {
       () => ({ group: "" }),
     );
     const group = byName(name);
-    if (group) await invoke("item_delete", { id: group.id });
-    await refresh();
+    await (group ? drop(group.id!) : refresh());
   };
 
   const move = async (name: string, to: number) => {

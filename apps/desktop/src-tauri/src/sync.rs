@@ -89,10 +89,7 @@ async fn call<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T, St
     let req = req.map_err(err)?;
     // Only signed-in devices send token; 401 then means Worker forgot it.
     let signed_in = req.headers().contains_key(reqwest::header::AUTHORIZATION);
-    let res = http
-        .execute(req)
-        .await
-        .map_err(|e| format!("Can't reach your Worker: {e}"))?;
+    let res = http.execute(req).await.map_err(unreachable)?;
     check_version(
         res.headers()
             .get("lynxterm-worker")
@@ -106,6 +103,10 @@ async fn call<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T, St
         return Err(SIGNED_OUT.into());
     }
     Err(fail(res).await)
+}
+
+pub fn unreachable(e: reqwest::Error) -> String {
+    format!("Can't reach your Worker: {e}")
 }
 
 /// Worker's `{ error }`, else HTTP status.
@@ -354,7 +355,7 @@ async fn join(
     password: &str,
     name: &str,
 ) -> Result<(), String> {
-    let url = base_url(url)?;
+    let url = url.to_owned(); // vault_join normalized it
     let pre = prelogin(&url).await?;
     let (token, header, wrap) = login(&url, password, pre).await?;
     let mut open = vault::join(path, header, &wrap, url, &token)?;
@@ -427,9 +428,7 @@ mod tests {
             }
         });
 
-        let path = std::env::temp_dir().join(format!("lynxterm-stuck-{}.json", std::process::id()));
-        let (mut open, _) =
-            vault::create(path.clone(), "correct horse battery", vault::FAST).unwrap();
+        let (mut open, _, _file) = vault::temp_vault("stuck");
         let header = open.header().clone();
         open.connect_sync(url, "token", header).unwrap();
         let vault = Vault::default();
@@ -437,7 +436,6 @@ mod tests {
         let changed = tauri::async_runtime::block_on(sync(&vault, None)).unwrap();
         assert!(!changed);
         assert_eq!(served.load(SeqCst), 1);
-        let _ = std::fs::remove_file(path);
     }
 
     /// Two devices via real Worker. Needs fresh local one:

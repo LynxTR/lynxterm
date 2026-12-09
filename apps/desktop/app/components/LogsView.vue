@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useNow } from "@vueuse/core";
-import { logBook, spark, tokens, type Group, type Level } from "~/composables/logBook";
+import { LEVELS, logBook, spark, tokens, type Group, type Level } from "~/composables/logBook";
 import type { LogSource } from "~/composables/useLogs";
 
 const { logs, save, remove } = useLogs();
@@ -9,7 +9,6 @@ const settings = useSettings();
 const { sharedLog, logReadAt } = useAiShare();
 const { hosts } = useHosts();
 const view = useView();
-const fileName = (path: string) => path.split("/").at(-1) || path;
 const { filter, shown } = useFilter(
   () => logs.value,
   (s) => `${s.path} ${hostById(s.hostId) ? hostName(hostById(s.hostId)!) : ""}`,
@@ -39,7 +38,7 @@ async function add() {
 async function forget(s: LogSource) {
   const h = hostById(s.hostId);
   const ok = await askConfirm({
-    title: `Delete ${fileName(s.path)}?`,
+    title: `Delete ${baseName(s.path)}?`,
     description: "Removes it from your vault on every device. The file on the server stays.",
     detail: `${h ? hostName(h) : "No host"}: ${s.path}`,
   });
@@ -164,7 +163,7 @@ const levels: { id: Level; label: string; dot: string; bar: string; text: string
   },
 ];
 const levelOf = (l: Level) => levels.find((x) => x.id === l)!;
-const on = ref<Level[]>(["error", "warn", "info", "debug"]);
+const on = ref<Level[]>([...LEVELS]);
 const toggleLevel = (l: Level) =>
   (on.value = on.value.includes(l) ? on.value.filter((x) => x !== l) : [...on.value, l]);
 
@@ -347,7 +346,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
       <ListRow
         v-for="s in shown"
         :key="s.id"
-        :title="fileName(s.path)"
+        :title="baseName(s.path)"
         :subtitle="s.path"
         :selected="!adding && selected === s.id"
         @select="
@@ -423,7 +422,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
 
     <main v-else-if="source" ref="pane" class="pane gap-3">
       <div class="flex flex-wrap items-center gap-3">
-        <h2 class="t-heading">{{ fileName(source.path) }}</h2>
+        <h2 class="t-heading">{{ baseName(source.path) }}</h2>
         <HostChip :host="hostById(source.hostId)" />
         <UBadge
           v-if="state === 'live'"

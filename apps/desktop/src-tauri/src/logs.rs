@@ -40,7 +40,7 @@ impl Tails {
 }
 
 /// POSIX single quotes; `~/` kept as `"$HOME"/`.
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     match s.strip_prefix("~/") {
         Some(rest) => format!("\"$HOME\"/{}", quote(rest)),
         None => format!("'{}'", s.replace('\'', r"'\''")),
