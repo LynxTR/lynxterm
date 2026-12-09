@@ -35,13 +35,53 @@ watch(status, async (s) => {
   startAiShare();
 });
 
-const { tabs, current, closeTab, activePane, connect, runSnippet } = useSessions();
+const { tabs, current, closeTab, activePane, connect, runSnippet, moveTab, mergeTab, tabDrag } =
+  useSessions();
+
+// Pointer drag, not HTML5: Tauri's file drop eats webview drag events on Windows.
+let dragX = 0;
+let justDragged = false;
+function tabDown(e: PointerEvent, key: number) {
+  if (e.button !== 0) return;
+  dragX = e.clientX;
+  window.addEventListener("pointermove", tabMove);
+  window.addEventListener("pointerup", tabUp, { once: true });
+  tabDrag.value = { key, merge: false, moved: false };
+}
+function tabMove(e: PointerEvent) {
+  const d = tabDrag.value;
+  if (!d || (!d.moved && Math.abs(e.clientX - dragX) < 6)) return;
+  d.moved = true;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  d.merge = current.value !== null && current.value !== d.key && !!el?.closest("[data-pane-drop]");
+  const over = el?.closest<HTMLElement>("[data-tab]");
+  if (!over || Number(over.dataset.tab) === d.key) return;
+  const r = over.getBoundingClientRect();
+  const to = tabs.value.findIndex((t) => t.key === Number(over.dataset.tab));
+  const from = tabs.value.findIndex((t) => t.key === d.key);
+  // Past target's middle only: no flip-flop at edges.
+  if (
+    (from < to && e.clientX > r.left + r.width / 2) ||
+    (from > to && e.clientX < r.left + r.width / 2)
+  )
+    moveTab(d.key, to);
+}
+function tabUp() {
+  window.removeEventListener("pointermove", tabMove);
+  const d = tabDrag.value;
+  tabDrag.value = null;
+  justDragged = !!d?.moved;
+  if (d?.merge && current.value !== null) mergeTab(d.key, current.value);
+}
+// Drag ends in click on tab: swallow it.
+const tabClick = (key: number) => justDragged || (current.value = key);
 const tabDot = (t: Tab) =>
   t.panes.some((p) => p.state === "open")
     ? "bg-success"
     : t.panes.some((p) => p.state === "connecting")
       ? "bg-primary"
       : "bg-[var(--ui-text-dimmed)]";
+const tabName = (t: Tab) => [...new Set(t.panes.map((p) => hostName(p.target)))].join(" + ");
 // Terminals stay laid out under Home: focused one keeps taking keys.
 watch(current, (c) => c === null && (document.activeElement as HTMLElement | null)?.blur());
 
@@ -119,7 +159,7 @@ const term = ref("");
 const quickTarget = computed(() => parseTarget(term.value));
 const tabItems = computed(() =>
   tabs.value.map((t) => ({
-    label: hostName(t.panes[0]!.target),
+    label: tabName(t),
     suffix: hostLabel(t.panes[0]!.target),
     icon: "i-ph-terminal-duotone",
     onSelect: () => (current.value = t.key),
@@ -185,6 +225,10 @@ useResizeObserver(tabScroller, measure);
 watch(
   () => tabs.value.length,
   () => nextTick(measure),
+);
+watch(
+  () => tabs.value.map((t) => t.key).join(),
+  () => setTimeout(measureTabBar, 220),
 );
 
 const tabStrip = useTemplateRef<HTMLElement>("tabStrip");
@@ -316,18 +360,22 @@ const syncDot = computed(
                 <div
                   v-for="t in tabs"
                   :key="t.key"
+                  :data-tab="t.key"
                   :data-active="t.key === current || undefined"
                   class="tab group pr-2 pl-4 font-mono whitespace-nowrap"
+                  :class="tabDrag?.moved && tabDrag.key === t.key && 'opacity-60'"
                 >
                   <button
                     role="tab"
                     :aria-selected="t.key === current"
+                    title="Drag to reorder. Drop on the terminal to split"
                     class="flex items-center gap-2"
-                    @click="current = t.key"
+                    @pointerdown="tabDown($event, t.key)"
+                    @click="tabClick(t.key)"
                     @auxclick.middle="closeTab(t.key)"
                   >
                     <span class="size-[7px] rounded-full transition-colors" :class="tabDot(t)" />
-                    {{ hostName(t.panes[0]!.target) }}
+                    {{ tabName(t) }}
                     <UIcon
                       v-if="t.panes.length > 1"
                       name="i-ph-columns-duotone"

@@ -73,24 +73,20 @@ const installSelected = () =>
     installOpen.value = false;
   });
 
-const exporting = ref(false);
-async function exportKey() {
-  const { id, name } = selected.value!;
-  const ok = await askConfirm({
-    title: `Export ${name}?`,
-    description: "Writes the private key and its .pub to your Downloads folder, unencrypted.",
-    label: "Export",
-  });
-  if (!ok) return;
-  await withBusy(exporting, async () => {
-    const path = await invoke<string>("key_export", { id });
-    toast.add({
-      title: "Private key saved",
-      description: path,
-      icon: "i-ph-download-simple-duotone",
-    });
-  });
-}
+// Vault already unlocked with master key: show it, no extra gate.
+const privateKey = ref("");
+const revealing = ref(false);
+watch(
+  () => selected.value?.id,
+  () => (privateKey.value = ""),
+);
+const reveal = () => invoke<string>("key_reveal", { id: selected.value!.id });
+const showPrivate = () =>
+  privateKey.value
+    ? (privateKey.value = "")
+    : withBusy(revealing, async () => (privateKey.value = await reveal()));
+const copyPrivate = () =>
+  withBusy(revealing, async () => copyText(await reveal(), "Private key copied"));
 
 const origin = (o: string) =>
   o === "generated" ? "Generated here" : o === "imported" ? "Imported" : "Unknown";
@@ -182,13 +178,6 @@ const importKey = () =>
           class="font-mono"
         />
         <div class="ml-auto flex flex-wrap gap-1.5">
-          <UButton
-            label="Export…"
-            size="sm"
-            variant="outline"
-            :loading="exporting"
-            @click="exportKey"
-          />
           <UButton label="Delete" size="sm" variant="ghost" @click="remove" />
         </div>
       </div>
@@ -203,9 +192,30 @@ const importKey = () =>
           <dd>{{ selected.createdAt ? date(selected.createdAt) : "Unknown" }}</dd>
           <dt class="text-muted">Origin</dt>
           <dd>{{ origin(selected.origin) }}</dd>
-          <dt class="text-muted">Private key</dt>
-          <dd>Encrypted in your vault, decrypted only inside the Rust core while connecting</dd>
         </dl>
+      </div>
+
+      <div class="flex flex-col gap-2.5 card px-4 py-3.5">
+        <div class="flex items-center gap-2">
+          <span class="t-label">Private key</span>
+          <UButton
+            :label="privateKey ? 'Hide' : 'Show'"
+            :icon="privateKey ? 'i-ph-eye-slash' : 'i-ph-eye'"
+            size="xs"
+            variant="ghost"
+            class="ml-auto"
+            :loading="revealing && !privateKey"
+            @click="showPrivate"
+          />
+          <UButton label="Copy" size="xs" variant="ghost" @click="copyPrivate" />
+        </div>
+        <pre
+          v-if="privateKey"
+          class="max-h-64 overflow-auto font-mono text-[11px]/relaxed break-all whitespace-pre-wrap text-toned select-all"
+          >{{ privateKey }}</pre>
+        <span v-else class="text-xs text-muted"
+          >Encrypted in your vault. Unencrypted OpenSSH format when shown or copied.</span
+        >
       </div>
 
       <div class="flex flex-col gap-2.5 card px-4 py-3.5">

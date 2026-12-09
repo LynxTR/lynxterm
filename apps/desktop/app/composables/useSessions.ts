@@ -18,6 +18,8 @@ const tabs = ref<Tab[]>([]);
 const current = ref<number | null>(null);
 const focusedPane = ref<number | null>(null);
 let nextKey = 0;
+/** Tab being dragged; merge: over terminal area, drop joins visible tab. */
+const tabDrag = ref<{ key: number; merge: boolean; moved: boolean } | null>(null);
 
 const activeTab = computed(() => tabs.value.find((t) => t.key === current.value));
 const activePane = computed(
@@ -51,14 +53,38 @@ function closePane(tab: Tab, key: number) {
   if (!tab.panes.length) closeTab(tab.key);
 }
 
-const isSplit = computed(() => (activeTab.value?.panes.length ?? 0) > 1);
-function toggleSplit() {
+function split() {
   const tab = activeTab.value;
   if (!tab || !activePane.value) return;
-  if (isSplit.value) return closePane(tab, tab.panes.at(-1)!.key);
-  const second = pane(activePane.value.target);
-  tab.panes.push(second);
-  focusedPane.value = second.key;
+  const next = pane(activePane.value.target);
+  tab.panes.push(next);
+  focusedPane.value = next.key;
+}
+
+function moveTab(key: number, to: number) {
+  const from = tabs.value.findIndex((t) => t.key === key);
+  if (from < 0 || from === to) return;
+  tabs.value.splice(to, 0, ...tabs.value.splice(from, 1));
+}
+
+/** Tab's panes join another tab as splits. */
+function mergeTab(key: number, into: number) {
+  const src = tabs.value.find((t) => t.key === key);
+  const dst = tabs.value.find((t) => t.key === into);
+  if (!src || !dst || src === dst) return;
+  dst.panes.push(...src.panes);
+  tabs.value = tabs.value.filter((t) => t !== src);
+}
+
+/** Pane leaves split for its own tab, right after old one. */
+function detachPane(tab: Tab, key: number) {
+  const p = tab.panes.find((x) => x.key === key);
+  if (!p || tab.panes.length < 2) return;
+  tab.panes = tab.panes.filter((x) => x !== p);
+  const own = { key: nextKey++, panes: [p] };
+  tabs.value.splice(tabs.value.indexOf(tab) + 1, 0, own);
+  current.value = own.key;
+  focusedPane.value = p.key;
 }
 
 const connect = (h: SavedHost) => start({ ...h, password: "" });
@@ -95,6 +121,9 @@ export const useSessions = () => ({
   runSnippet,
   closeTab,
   closePane,
-  isSplit,
-  toggleSplit,
+  split,
+  moveTab,
+  mergeTab,
+  detachPane,
+  tabDrag,
 });

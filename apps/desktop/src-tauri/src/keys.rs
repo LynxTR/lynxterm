@@ -8,13 +8,13 @@ use russh::keys::ssh_key::LineEnding;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{HashAlg, PrivateKey, decode_secret_key, load_secret_key};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 use zeroize::Zeroizing;
 
+use crate::err;
 use crate::hosts;
 use crate::ssh::{self, expand_home};
 use crate::vault::{Vault, new_id};
-use crate::{err, write_private};
 
 const KIND: &str = "key";
 
@@ -103,32 +103,11 @@ pub fn key_generate(vault: State<'_, Vault>, name: String) -> Result<String, Str
     Ok(id)
 }
 
+/// Vault already open: owner asked, owner gets it.
 #[tauri::command]
-pub async fn key_export(
-    app: AppHandle,
-    vault: State<'_, Vault>,
-    id: String,
-) -> Result<String, String> {
+pub fn key_reveal(vault: State<'_, Vault>, id: String) -> Result<String, String> {
     let stored: StoredKey = vault.with(|v| v.get(&id))?;
-
-    let dir = app.path().download_dir().map_err(err)?;
-    let base: String = stored
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let path = crate::sftp::free_path(&dir, &base);
-    write_private(&path, stored.private_key.as_bytes())?;
-    let mut public = path.clone().into_os_string();
-    public.push(".pub");
-    fs::write(public, format!("{}\n", stored.public_key)).map_err(err)?;
-    Ok(path.display().to_string())
+    Ok(stored.private_key.to_string())
 }
 
 #[tauri::command]

@@ -162,6 +162,9 @@
 :is(.stagger, .pane) > :nth-child(7) {
   animation-delay: 150ms;
 }
+.grow-move {
+  transition: transform 200ms var(--lt-ease);
+}
 .grow-enter-active,
 .grow-leave-active {
   overflow: hidden;

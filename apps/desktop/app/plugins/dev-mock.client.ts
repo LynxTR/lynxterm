@@ -105,7 +105,8 @@ export default defineNuxtPlugin(() => {
       ? []
       : [key("k1", "deploy-2026", 1795), key("k2", "homelab", 1802), key("k3", "github", 0)],
     keys_scan: ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
-    key_export: "~/Downloads/deploy-2026",
+    key_reveal:
+      "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACDqu69odi8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n-----END OPENSSH PRIVATE KEY-----\n",
     host_password_reveal: "correct-horse-battery",
     key_generate: ({ name }: { name: string }) => {
       const id = `k${Date.now()}`;
@@ -448,9 +449,30 @@ export default defineNuxtPlugin(() => {
         ? { path: at, entries: ["bin", "etc", "home", "root", "usr", "var"].map(dir) }
         : {
             path: at,
-            entries: [dir("app"), { name: ".bashrc", isDir: false, size: 3771 }],
+            entries: [
+              dir("app"),
+              { name: ".bashrc", isDir: false, size: 3771 },
+              { name: "backup.tar.gz", isDir: false, size: 3_000_000 },
+            ],
           };
     },
+    // 2 s of fake progress over 3 MB.
+    ...Object.fromEntries(
+      ["sftp_download", "sftp_upload", "sftp_copy"].map((cmd) => [
+        cmd,
+        ({ progress, path }: { progress: Channel<number>; path?: string }) =>
+          new Promise((resolve) => {
+            let done = 0;
+            const t = setInterval(() => {
+              done = Math.min(done + 150_000, 3_000_000);
+              progress.onmessage(done);
+              if (done < 3_000_000) return;
+              clearInterval(t);
+              resolve(cmd === "sftp_download" ? `~/Downloads/${path?.split("/").pop()}` : null);
+            }, 100);
+          }),
+      ]),
+    ),
     metrics: ({ session, hostId, action }: A) => {
       if (session === null && hostId === "h4") return Promise.reject("unreachable");
       const now = Math.floor(Date.now() / 1000);

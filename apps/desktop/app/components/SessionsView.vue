@@ -1,6 +1,23 @@
 <script setup lang="ts">
-const { tabs, panes, current, focusedPane, activePane, isSplit, toggleSplit, closePane, panel } =
-  useSessions();
+const {
+  tabs,
+  panes,
+  current,
+  focusedPane,
+  activePane,
+  split,
+  closePane,
+  detachPane,
+  panel,
+  tabDrag,
+} = useSessions();
+
+// Flat, key-ordered: pane moving between tabs keeps its DOM node, SSH session lives.
+const placed = computed(() =>
+  tabs.value
+    .flatMap((tab) => tab.panes.map((p, i) => ({ p, tab, i })))
+    .sort((a, b) => a.p.key - b.p.key),
+);
 const settings = useSettings();
 
 const tool = (
@@ -23,11 +40,11 @@ const rail = computed(() => [
   tool("forwards", "Forward", "i-ph-arrows-left-right"),
   {
     label: "Split",
-    name: isSplit.value ? "Close split pane" : "Split pane",
-    icon: isSplit.value ? "i-ph-square-duotone" : "i-ph-columns-duotone",
+    name: "Split pane. Drag a tab here to split with another host",
+    icon: "i-ph-columns-plus-right-duotone",
     keys: ["D"],
-    on: isSplit.value,
-    toggle: () => current.value !== null && toggleSplit(),
+    on: false,
+    toggle: () => current.value !== null && split(),
   },
   ...(settings.aiShare
     ? [
@@ -65,26 +82,34 @@ watch(
 <template>
   <div class="flex min-h-0 bg-default">
     <!-- v-show keeps background sessions alive -->
-    <div
-      v-for="t in tabs"
-      v-show="t.key === current"
-      :key="t.key"
-      class="flex min-w-0 flex-1 animate-fade divide-x divide-default overflow-hidden"
-    >
+    <div data-pane-drop class="relative flex min-w-0 flex-1 overflow-hidden">
       <div
-        v-for="p in t.panes"
+        v-for="{ p, tab, i } in placed"
+        v-show="tab.key === current"
         :key="p.key"
-        class="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        class="relative flex min-w-0 flex-1 animate-fade flex-col overflow-hidden"
+        :class="i && 'border-l border-default'"
+        :style="{ order: i }"
       >
         <SshTerminal
           :target="p.target"
-          :closable="t.panes.length > 1"
+          :closable="tab.panes.length > 1"
           @state="p.state = $event"
           @session="p.session = $event"
           @term="p.term = markRaw($event)"
           @focus="focusedPane = p.key"
-          @close="closePane(t, p.key)"
+          @close="closePane(tab, p.key)"
         />
+        <UTooltip v-if="tab.panes.length > 1" text="Move to its own tab">
+          <UButton
+            icon="i-ph-arrow-square-out"
+            size="xs"
+            variant="ghost"
+            aria-label="Move this pane to its own tab"
+            class="absolute top-3 right-11 z-30"
+            @click="detachPane(tab, p.key)"
+          />
+        </UTooltip>
         <!-- re-keyed on each read: flashes once -->
         <UTooltip v-if="p.shared" text="AI apps can read this terminal. Click to stop.">
           <UButton
@@ -95,10 +120,16 @@ watch(
             color="primary"
             aria-label="Stop AI apps reading this terminal"
             class="lt-read absolute top-3 z-30"
-            :class="t.panes.length > 1 ? 'right-11' : 'right-4'"
+            :class="tab.panes.length > 1 ? 'right-18' : 'right-4'"
             @click="p.shared = false"
           />
         </UTooltip>
+      </div>
+      <div
+        v-if="tabDrag?.merge"
+        class="pointer-events-none absolute inset-y-2 right-2 z-40 flex w-1/2 animate-fade items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/10 text-sm text-primary"
+      >
+        Drop to split with this tab
       </div>
     </div>
 
