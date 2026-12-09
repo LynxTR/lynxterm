@@ -7,6 +7,7 @@ const defaults = {
   history: true,
   localEcho: true,
   setupLine: true,
+  aiShare: false,
   // Unlisted sections: 60.
   syncEvery: { hosts: 5, history: 1440 } as Record<string, number>,
   unwatchedHosts: [] as string[],
@@ -85,7 +86,7 @@ export type View =
 const view = ref<View>("hosts");
 export const useView = () => view;
 
-type Section = "sync" | "groups" | "terminal" | "monitoring" | "privacy" | "about";
+type Section = "sync" | "groups" | "terminal" | "monitoring" | "ai" | "privacy" | "about";
 export const useSettingsSection = () => useState<Section>("settingsSection", () => "sync");
 
 export function openSettings(section: Section) {

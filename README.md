@@ -16,6 +16,7 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 - Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers
 - Services: see what's installed on each server, install Node, Bun, Deno, Rust, Go or PHP with one click, or write your own install and health-check scripts
+- AI apps like Claude Code can read terminals and logs you share, read only, to guide you
 - Sync between your devices through your own Worker, on Cloudflare's free plan
 - macOS, Windows and Linux
 
@@ -39,6 +40,15 @@ A service is a small `sh` file with named functions: `detect`, `install`, `check
 - Six built-ins ship with the app and install into the user's home with no sudo: Node.js LTS, Bun, Deno, Rust and Go use the official installers; PHP uses `apt` or `dnf`.
 - Your own services live in the vault and sync. The editor locks the function lines, checks syntax with your local `sh`, and warns about bash-only syntax that breaks on Debian's `dash`.
 - A failing `check` can offer a fix button, run on connect, or run on a schedule while the app is open. Exit codes say what happened: 0 ok, 1 warning, 2 critical.
+
+## AI apps
+
+Turn on Settings -> AI apps, then press Share in a terminal's tools or on an open log. Claude Code, Cursor and other apps that speak MCP can then read that terminal's text, its host's service results (versions, updates, health checks) and the log's folded patterns, and guide you while you run the commands yourself. They can't type into anything. When they suggest a new service, log or snippet, they follow Lynxterm's rules for it, so you can paste it in.
+
+- The server listens on `127.0.0.1:7428` only and needs a token, shown in Settings with a ready `claude mcp add` line.
+- Private keys, common API tokens and your saved passwords show as `[redacted]`. Anything else on screen goes to the AI app as is.
+- A shared terminal includes what's already on screen and in its scrollback. Host names and log paths are sent; vault passwords, notes and keys never are.
+- Sharing ends when you close the terminal, open another log, lock the vault or quit.
 
 ## Download
 

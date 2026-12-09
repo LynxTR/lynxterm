@@ -61,31 +61,14 @@ function openGenerate() {
 const installOpen = ref(false);
 const install = reactive({ hostId: "", password: "", useForHost: true });
 const installing = ref(false);
-const installHost = computed(() => hosts.value.find((h) => h.id === install.hostId));
+const installHost = computed(() => hostById(install.hostId));
 function openInstall() {
   Object.assign(install, { hostId: hosts.value[0]?.id ?? "", password: "", useForHost: true });
   installOpen.value = true;
 }
-const installKey = () =>
+const installSelected = () =>
   withBusy(installing, async () => {
-    try {
-      await invoke("key_install", { id: selected.value!.id, ...install });
-    } catch (e) {
-      if (installHost.value)
-        logActivity(installHost.value, {
-          kind: "key",
-          title: `Installing key ${selected.value!.name} failed`,
-          detail: String(e),
-          ok: false,
-        });
-      throw e;
-    }
-    logActivity(installHost.value!, {
-      kind: "key",
-      title: `Installed key ${selected.value!.name}`,
-      detail: "added to ~/.ssh/authorized_keys",
-    });
-    await useHosts().refresh();
+    await installKey(selected.value!.id, install);
     toast.add({ title: `Installed on ${hostName(installHost.value!)}`, icon: "i-ph-check" });
     installOpen.value = false;
   });
@@ -117,7 +100,6 @@ const keySync = computed(() => {
   if (sync.skipped.value.includes("key")) return "off";
   return k.dirty || !k.rev ? "waiting" : "synced";
 });
-const lastSync = computed(() => (sync.ago.value === "not yet" ? "" : sync.ago.value));
 
 const date = (secs: number) =>
   new Date(secs * 1000).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -132,7 +114,7 @@ const history = computed(() => {
     synced: [
       {
         text: `Stored on ${sync.host.value} as item rev ${k.rev}`,
-        when: lastSync.value && `synced ${lastSync.value}`,
+        when: sync.ago.value === "not yet" ? "" : `synced ${sync.ago.value}`,
       },
       { text: "Covered by D1 point-in-time restore for 7 days", when: "" },
     ],
@@ -262,13 +244,7 @@ const importKey = () =>
           />
         </div>
         <div v-if="users.length" class="flex flex-wrap gap-1.5">
-          <HostChip
-            v-for="h in users"
-            :key="h.id"
-            :label="hostName(h)"
-            :group="h.group"
-            class="text-default"
-          />
+          <HostChip v-for="h in users" :key="h.id" :host="h" class="text-default" />
         </div>
         <span class="text-xs text-muted">
           {{
@@ -367,7 +343,7 @@ const importKey = () =>
 
     <UModal v-model:open="installOpen" :title="`Install ${selected?.name ?? ''} on a host`">
       <template #body>
-        <form id="install-form" class="flex flex-col gap-4" @submit.prevent="installKey">
+        <form id="install-form" class="flex flex-col gap-4" @submit.prevent="installSelected">
           <UFormField label="Host">
             <USelect v-model="install.hostId" :items="hostItems" class="w-full" />
           </UFormField>

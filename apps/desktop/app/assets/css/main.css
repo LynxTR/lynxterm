@@ -18,6 +18,16 @@
   animation: lt-blink 1.06s step-end infinite;
 }
 
+/* AI app read shared terminal. */
+@keyframes lt-read {
+  30% {
+    transform: scale(1.4);
+  }
+}
+.lt-read {
+  animation: lt-read 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* Hidden first 150ms: quick answer never flashes. */
 .lt-late {
   animation: lt-fade 0s 150ms backwards;
@@ -96,16 +106,6 @@
 }
 @utility code-lock {
   @apply flex min-h-7 items-center gap-2 bg-elevated pe-1 text-muted select-none;
-}
-@utility code-well {
-  @apply min-w-0 flex-1 overflow-x-auto border-l-2 border-primary/30 [scrollbar-width:thin] focus-within:border-primary focus-within:bg-muted;
-}
-/* Text transparent: colored copy under it shows; caret and selection stay */
-@utility code-input {
-  @apply w-full resize-none overflow-hidden bg-transparent p-0 whitespace-pre text-transparent caret-[var(--ui-text-highlighted)] outline-none selection:bg-primary/25 placeholder:text-dimmed placeholder:italic;
-}
-@utility code-add {
-  @apply flex min-h-7 w-full items-center gap-2 border-t border-dashed border-accented pe-3 text-dimmed transition-colors hover:bg-muted hover:text-toned;
 }
 @utility code-hint {
   @apply ml-auto truncate font-sans text-xs text-dimmed;

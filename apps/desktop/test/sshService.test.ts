@@ -9,14 +9,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
 
 const script = readFileSync(new URL("../../../services/ssh.sh", import.meta.url), "utf8");
 
 // Fake server in temp dir: sudo/sshd/systemctl/uname stubbed on PATH. Stub sshd -t fails on
-// config saying BROKEN; -T reports first PasswordAuthentication. Stub sleep kills its parent,
-// the undo timer, so it never fires; timer tests use real sleep (WAIT cut to 0.3s).
-function server(config: (d: string) => string, dropIns: Record<string, string> = {}) {
+// config saying BROKEN. Stub sleep kills its parent, the undo timer, so it never fires; timer
+// tests use real sleep (WAIT cut to 0.3s).
+function server(config: (d: string) => string, dropIns: Record<string, string> = {}, keys = true) {
   const d = mkdtempSync(join(tmpdir(), "lynxterm-ssh-"));
   for (const dir of ["sshd_config.d", "bin", "home/.ssh"])
     mkdirSync(join(d, dir), { recursive: true });
@@ -32,13 +33,8 @@ function server(config: (d: string) => string, dropIns: Record<string, string> =
   stub("uname", "echo Linux");
   stub("systemctl", "exit 0");
   stub("sleep", "kill $PPID");
-  stub(
-    "sshd",
-    `case $1 in
-  -t) ! grep -q BROKEN "${conf}" ;;
-  -T) awk 'tolower($1) == "passwordauthentication" { print "passwordauthentication", tolower($2); exit }' "${conf}" ;;
-esac`,
-  );
+  stub("sshd", `! grep -q BROKEN "${conf}"`);
+  if (keys) writeFileSync(join(d, "home/.ssh/authorized_keys"), "ssh-ed25519 AAAA me\n");
   const run = (fn: string, auth = "publickey", env: Record<string, string> = {}) => {
     const r = spawnSync("sh", ["-s", fn], {
       input: script
@@ -54,9 +50,8 @@ esac`,
     });
     return { code: r.status, out: r.stdout.trim() };
   };
-  const keys = () => writeFileSync(join(d, "home/.ssh/authorized_keys"), "ssh-ed25519 AAAA me\n");
   const pending = join(d, "home/.lynxterm/ssh-key-only.pending");
-  return { d, conf, run, keys, stub, pending, read: () => readFileSync(conf, "utf8") };
+  return { d, conf, run, stub, pending, read: () => readFileSync(conf, "utf8") };
 }
 
 const ubuntu = (d: string) =>
@@ -81,11 +76,10 @@ test("check reads Include files where they sit, first value wins", () => {
 
 test("fix refuses unless this session signed in with a key", () => {
   const s = server(ubuntu);
-  s.keys();
   const before = s.read();
   expect(s.run("fix", "password").code).toBe(2);
   expect(s.read()).toBe(before);
-  const noKeys = server(ubuntu);
+  const noKeys = server(ubuntu, {}, false);
   const untouched = noKeys.read();
   expect(noKeys.run("fix").out).toContain("No key in ~/.ssh/authorized_keys");
   expect(noKeys.read()).toBe(untouched);
@@ -93,7 +87,6 @@ test("fix refuses unless this session signed in with a key", () => {
 
 test("fix puts block on top once, keeps a backup; uninstall takes only it out", () => {
   const s = server(ubuntu, { "50-cloud-init.conf": "PasswordAuthentication yes\n" });
-  s.keys();
   const before = s.read();
   expect(s.run("fix").code).toBe(0);
   expect(s.read().startsWith("# >>> lynxterm key-only sign-in\nPasswordAuthentication no\n")).toBe(
@@ -122,7 +115,6 @@ test("fix puts block on top once, keeps a backup; uninstall takes only it out", 
 
 test("config sshd rejects is put back", () => {
   const s = server((d) => `${ubuntu(d)}# BROKEN\n`);
-  s.keys();
   const before = s.read();
   const r = s.run("fix");
   expect(r.code).toBe(2);
@@ -139,7 +131,6 @@ test("keyboard-interactive counts as password sign-in; key=value is read", () =>
 
 test("Match rule still allowing passwords is reported, not called done", () => {
   const s = server(() => "Port 22\nMatch User bob\n  PasswordAuthentication yes\n");
-  s.keys();
   const r = s.run("fix");
   expect(r.code).toBe(1);
   expect(r.out).toContain("Match rule");
@@ -148,7 +139,6 @@ test("Match rule still allowing passwords is reported, not called done", () => {
 
 test("short write is put back", () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("cmp", "exit 1");
   const before = s.read();
   expect(s.run("fix").code).toBe(2);
@@ -157,7 +147,6 @@ test("short write is put back", () => {
 
 test("root without sudo (Proxmox) still works", () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("id", '[ "$1" = -u ] && echo 0 || /usr/bin/id "$@"');
   s.stub("sudo", "echo sudo used; exit 1");
   expect(s.run("fix").code).toBe(0);
@@ -166,7 +155,6 @@ test("root without sudo (Proxmox) still works", () => {
 
 test("sshd that doesn't reload: config put back", () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("systemctl", "exit 1");
   const before = s.read();
   const r = s.run("fix");
@@ -186,11 +174,8 @@ test("relative and nested Include are read; config only root reads is unknown", 
   expect(s.run("check").code).toBe(3);
 });
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 test("undo timer: passwords back unless a new key sign-in confirms", async () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("sleep", 'exec /bin/sleep "$@"');
   const before = s.read();
   expect(s.run("fix").code).toBe(0);
@@ -198,36 +183,33 @@ test("undo timer: passwords back unless a new key sign-in confirms", async () =>
   // Reused connection, or password sign-in on a new one: no proof the key gets in.
   s.run("check");
   s.run("check", "password", { LYNXTERM_FRESH: "1" });
-  await wait(1200);
+  await sleep(1200);
   expect(s.read()).toBe(before);
   expect(existsSync(s.pending)).toBe(false);
 });
 
 test("undo timer stands down after a new key sign-in", async () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("sleep", 'exec /bin/sleep "$@"');
   expect(s.run("fix").code).toBe(0);
   expect(s.run("check", "publickey", { LYNXTERM_FRESH: "1" }).code).toBe(0);
-  await wait(1200);
+  await sleep(1200);
   expect(s.read()).toContain("PasswordAuthentication no");
   expect(existsSync(s.pending)).toBe(false);
 });
 
 test("allowing passwords again inside the undo window sticks", async () => {
   const s = server(ubuntu);
-  s.keys();
   s.stub("sleep", 'exec /bin/sleep "$@"');
   const before = s.read();
   expect(s.run("fix").code).toBe(0);
   expect(s.run("uninstall").code).toBe(0);
-  await wait(1200);
+  await sleep(1200);
   expect(s.read()).toBe(before);
 });
 
 test("change that can't be read back is undone, not left without a timer", () => {
   const s = server(ubuntu);
-  s.keys();
   // sudo cat works once (reading config to edit), then fails (reading result back).
   s.stub(
     "sudo",

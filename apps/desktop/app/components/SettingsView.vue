@@ -6,6 +6,7 @@ const sections = [
   { id: "groups", label: "Groups and tags" },
   { id: "terminal", label: "Terminal" },
   { id: "monitoring", label: "Monitoring" },
+  { id: "ai", label: "AI apps" },
   { id: "privacy", label: "Privacy" },
   { id: "about", label: "About" },
 ] as const;
@@ -51,6 +52,7 @@ const updateLine = computed(() => {
       <TerminalSettings v-else-if="section === 'terminal'" />
 
       <MonitoringSettings v-else-if="section === 'monitoring'" />
+      <AiSettings v-else-if="section === 'ai'" />
 
       <template v-else-if="section === 'privacy'">
         <h2 class="t-title">Privacy</h2>

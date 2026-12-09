@@ -353,7 +353,12 @@ const mark = (n: number) =>
                   <span>}</span>
                 </div>
               </template>
-              <button v-else type="button" class="code-add" @click="add(f.name)">
+              <button
+                v-else
+                type="button"
+                class="flex min-h-7 w-full items-center gap-2 border-t border-dashed border-accented pe-3 text-dimmed transition-colors hover:bg-muted hover:text-toned"
+                @click="add(f.name)"
+              >
                 <span class="code-gutter" />
                 <span class="shrink-0">+ {{ f.name }}()</span>
                 <span class="code-hint">{{ f.hint }}</span>

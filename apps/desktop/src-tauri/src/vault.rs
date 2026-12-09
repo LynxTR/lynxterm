@@ -167,11 +167,21 @@ fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
     XChaCha20Poly1305::new_from_slice(key).expect("key is 32 bytes")
 }
 
-fn seal(key: &[u8; 32], aad: &[u8], msg: &[u8]) -> Sealed {
+fn encrypt(key: &[u8; 32], aad: &[u8], msg: &[u8]) -> (XNonce, Vec<u8>) {
     let nonce = XNonce::generate(); // 24 bytes: random nonce safe
     let ct = cipher(key)
         .encrypt(&nonce, Payload { msg, aad })
         .expect("encryption cannot fail");
+    (nonce, ct)
+}
+
+fn decrypt(key: &[u8; 32], aad: &[u8], nonce: XNonce, msg: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let plain = cipher(key).decrypt(&nonce, Payload { msg, aad });
+    plain.ok().map(Zeroizing::new)
+}
+
+fn seal(key: &[u8; 32], aad: &[u8], msg: &[u8]) -> Sealed {
+    let (nonce, ct) = encrypt(key, aad, msg);
     Sealed {
         nonce: BASE64.encode(&nonce),
         ct: BASE64.encode(&ct),
@@ -182,10 +192,7 @@ fn unseal(key: &[u8; 32], aad: &[u8], sealed: &Sealed) -> Result<Zeroizing<Vec<u
     let nonce = BASE64.decode(sealed.nonce.as_bytes()).map_err(err)?;
     let nonce = XNonce::try_from(nonce.as_slice()).map_err(|_| "Corrupt vault: bad nonce")?;
     let ct = BASE64.decode(sealed.ct.as_bytes()).map_err(err)?;
-    cipher(key)
-        .decrypt(&nonce, Payload { msg: &ct, aad })
-        .map(Zeroizing::new)
-        .map_err(|_| "Decryption failed".to_string())
+    decrypt(key, aad, nonce, &ct).ok_or_else(|| "Decryption failed".into())
 }
 
 fn hkdf(ikm: &[u8], info: &[u8]) -> Key32 {
@@ -339,6 +346,16 @@ pub fn new_id() -> String {
     HEXLOWER.encode(&<[u8; 16]>::generate())
 }
 
+/// Empty: new item, fresh id. Else letters and digits only.
+pub fn ensure_id(id: &mut String) -> Result<(), String> {
+    if id.is_empty() {
+        *id = new_id();
+    } else if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Not a saved item".into());
+    }
+    Ok(())
+}
+
 /// Outside id: letters and digits only. Names vault entry, maybe file.
 #[macro_export]
 macro_rules! kind_commands {
@@ -354,11 +371,7 @@ macro_rules! kind_commands {
             vault: tauri::State<'_, $crate::vault::Vault>,
             mut $arg: $ty,
         ) -> Result<String, String> {
-            if $arg.id.is_empty() {
-                $arg.id = $crate::vault::new_id();
-            } else if !$arg.id.chars().all(|c| c.is_ascii_alphanumeric()) {
-                return Err("Not a saved item".into());
-            }
+            $crate::vault::ensure_id(&mut $arg.id)?;
             vault.with(|v| v.put(&$arg.id, $kind, &$arg))?;
             Ok($arg.id)
         }
@@ -387,32 +400,14 @@ impl Open {
 
     /// Nonce, then ciphertext. AAD binds id: Worker can't swap one image for another.
     pub fn seal_blob(&self, id: &str, msg: &[u8]) -> Vec<u8> {
-        let nonce = XNonce::generate();
-        let ct = cipher(&self.vk)
-            .encrypt(
-                &nonce,
-                Payload {
-                    msg,
-                    aad: &blob_aad(id),
-                },
-            )
-            .expect("encryption cannot fail");
+        let (nonce, ct) = encrypt(&self.vk, &blob_aad(id), msg);
         [nonce.as_slice(), &ct].concat()
     }
 
     pub fn open_blob(&self, id: &str, data: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         let (nonce, msg) = data.split_at_checked(24).ok_or("Corrupt image")?;
         let nonce = XNonce::try_from(nonce).map_err(|_| "Corrupt image")?;
-        cipher(&self.vk)
-            .decrypt(
-                &nonce,
-                Payload {
-                    msg,
-                    aad: &blob_aad(id),
-                },
-            )
-            .map(Zeroizing::new)
-            .map_err(|_| "Image decryption failed".to_string())
+        decrypt(&self.vk, &blob_aad(id), nonce, msg).ok_or_else(|| "Image decryption failed".into())
     }
 
     pub fn set_name(&mut self, name: &str) -> Result<(), String> {
@@ -837,6 +832,7 @@ pub fn vault_lock(
     sessions: State<'_, crate::ssh::Sessions>,
     watched: State<'_, crate::metrics::Watched>,
     tails: State<'_, crate::logs::Tails>,
+    mcp: State<'_, crate::mcp::Mcp>,
 ) {
     if let Some(open) = vault.0.lock().unwrap().take() {
         remember(&open, false);
@@ -845,6 +841,7 @@ pub fn vault_lock(
     sessions.clear();
     watched.clear();
     tails.clear();
+    mcp.stop();
 }
 
 /// Needs master password. Erases open vault's file and keychain key; Worker copy untouched,

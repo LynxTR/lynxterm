@@ -9,6 +9,7 @@ mod hosts;
 mod keys;
 mod known_hosts;
 mod logs;
+mod mcp;
 mod metrics;
 mod notes;
 mod onboarding;
@@ -65,6 +66,7 @@ fn main() {
         .manage(forwards::Running::default())
         .manage(metrics::Watched::default())
         .manage(logs::Tails::default())
+        .manage(mcp::Mcp::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_status,
             vault::vaults_list,
@@ -142,7 +144,11 @@ fn main() {
             activity::activity_list,
             activity::activity_log,
             metrics::metrics,
-            metrics::metrics_unwatch
+            metrics::metrics_unwatch,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+            mcp::mcp_token,
+            mcp::mcp_reply
         ])
         .run(tauri::generate_context!())
         .expect("error while running lynxterm");

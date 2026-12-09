@@ -23,7 +23,7 @@ const addable = computed(() =>
     .map((h) => ({ label: hostName(h), value: h.id! })),
 );
 const editingId = ref<string | null>(null);
-const editingHost = computed(() => hosts.value.find((h) => h.id === editingId.value));
+const editingHost = computed(() => hostById(editingId.value));
 const editorOpen = computed({
   get: () => editingId.value !== null,
   set: (open) => {

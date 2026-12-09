@@ -1,6 +1,7 @@
 <script setup lang="ts">
-const { tabs, current, focusedPane, activePane, isSplit, toggleSplit, closePane, panel } =
+const { tabs, panes, current, focusedPane, activePane, isSplit, toggleSplit, closePane, panel } =
   useSessions();
+const settings = useSettings();
 
 const tool = (
   id: NonNullable<typeof panel.value>,
@@ -28,6 +29,20 @@ const rail = computed(() => [
     on: isSplit.value,
     toggle: () => current.value !== null && toggleSplit(),
   },
+  ...(settings.aiShare
+    ? [
+        {
+          label: "Share",
+          name: activePane.value?.shared
+            ? "Stop AI apps reading this terminal"
+            : "Let AI apps read this terminal",
+          icon: "i-ph-eye-duotone",
+          keys: [] as string[],
+          on: !!activePane.value?.shared,
+          toggle: () => activePane.value && (activePane.value.shared = !activePane.value.shared),
+        },
+      ]
+    : []),
 ]);
 defineShortcuts(
   computed(() =>
@@ -42,8 +57,8 @@ defineShortcuts(
   ),
 );
 watch(
-  () => tabs.value.flatMap((t) => t.panes).filter((p) => p.session !== undefined),
-  (panes) => panes.forEach((p) => detectOs(p.target)),
+  () => panes.value.filter((p) => p.session !== undefined),
+  (open) => open.forEach((p) => detectOs(p.target)),
 );
 </script>
 
@@ -56,15 +71,34 @@ watch(
       :key="t.key"
       class="flex min-w-0 flex-1 animate-fade divide-x divide-default overflow-hidden"
     >
-      <div v-for="p in t.panes" :key="p.key" class="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        v-for="p in t.panes"
+        :key="p.key"
+        class="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <SshTerminal
           :target="p.target"
           :closable="t.panes.length > 1"
           @state="p.state = $event"
           @session="p.session = $event"
+          @term="p.term = markRaw($event)"
           @focus="focusedPane = p.key"
           @close="closePane(t, p.key)"
         />
+        <!-- re-keyed on each read: flashes once -->
+        <UTooltip v-if="p.shared" text="AI apps can read this terminal. Click to stop.">
+          <UButton
+            :key="p.readAt"
+            icon="i-ph-eye-duotone"
+            size="xs"
+            variant="ghost"
+            color="primary"
+            aria-label="Stop AI apps reading this terminal"
+            class="lt-read absolute top-3 z-30"
+            :class="t.panes.length > 1 ? 'right-11' : 'right-4'"
+            @click="p.shared = false"
+          />
+        </UTooltip>
       </div>
     </div>
 

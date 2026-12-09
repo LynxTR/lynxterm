@@ -3,7 +3,6 @@ const props = defineProps<{
   target: { user: string; host: string; port: number };
   wide?: boolean;
 }>();
-const log = (entry: Omit<Activity, "at">) => logActivity(props.target, entry);
 const toast = useToast();
 
 useLiveMetrics(() => [props.target]);
@@ -59,7 +58,7 @@ async function remove() {
   await withBusy(busy, async () => {
     await runMetrics(props.target, "remove");
     keeping.value = false;
-    log({
+    logActivity(props.target, {
       kind: "monitoring",
       title: "Turned off monitoring history",
       detail: "removed the cron job and its data",
@@ -67,7 +66,6 @@ async function remove() {
     history.value = [];
   });
 }
-const toggleHistory = (on: boolean | "indeterminate") => (on ? install() : remove());
 const moreMenu = computed(() => [
   [
     {
@@ -76,7 +74,7 @@ const moreMenu = computed(() => [
       icon: "i-ph-clock-counter-clockwise-duotone",
       checked: keeping.value ?? false,
       disabled: busy.value || keeping.value === undefined,
-      onUpdateChecked: toggleHistory,
+      onUpdateChecked: (on: boolean | "indeterminate") => (on ? install() : remove()),
     },
   ],
 ]);

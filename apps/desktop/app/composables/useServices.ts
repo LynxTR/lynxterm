@@ -35,6 +35,8 @@ interface ServiceHealth {
 
 const health = ref<Record<string, Record<string, ServiceHealth>>>({});
 const checking = ref(new Set<string>());
+/** Last results only; runs nothing. */
+export const healthOf = (hostId: string) => health.value[hostId] ?? {};
 
 const firstLine = (s: string) => s.trim().split("\n")[0] ?? "";
 const run = (
@@ -218,9 +220,9 @@ export function startServiceChecks() {
   const seen = new Set<number>();
   watch(
     () =>
-      useSessions()
-        .tabs.value.flatMap((t) => t.panes)
-        .filter((p) => p.session !== undefined && !p.target.command && !seen.has(p.session)),
+      useSessions().panes.value.filter(
+        (p) => p.session !== undefined && !p.target.command && !seen.has(p.session),
+      ),
     (panes) => {
       for (const p of panes) {
         seen.add(p.session!);

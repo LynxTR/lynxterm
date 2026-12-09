@@ -2,14 +2,14 @@
 const { forwards, running, save, remove, start, stop } = useForwards();
 const { hosts } = useHosts();
 
-const hostOf = (f: Forward) => hosts.value.find((h) => h.id === f.hostId);
 const title = (f: Forward) => f.name || `Port ${f.localPort}`;
 const route = (f: Forward) =>
   `localhost:${f.localPort} -> ${maskHost(f.remoteHost)}:${f.remotePort}`;
 
 const { filter, shown } = useFilter(
   () => forwards.value,
-  (f) => `${title(f)} ${f.remoteHost} ${f.localPort} ${hostOf(f) ? hostName(hostOf(f)!) : ""}`,
+  (f) =>
+    `${title(f)} ${f.remoteHost} ${f.localPort} ${hostById(f.hostId) ? hostName(hostById(f.hostId)!) : ""}`,
 );
 const { draft, submit, forget } = useDraft(forwards, save, "Forward saved", remove, (f) => ({
   title: `Delete ${title(f)}?`,
@@ -19,7 +19,7 @@ const { draft, submit, forget } = useDraft(forwards, save, "Forward saved", remo
   detail: route(f),
 }));
 const isRunning = computed(() => !!draft.value?.id && running.value.includes(draft.value.id));
-const draftHost = computed(() => (draft.value ? hostOf(draft.value) : undefined));
+const draftHost = computed(() => (draft.value ? hostById(draft.value.hostId) : undefined));
 const path = computed(() => {
   const h = draftHost.value;
   const local = `localhost:${draft.value?.localPort}`;
@@ -103,7 +103,7 @@ function startWithPassword() {
         :selected="draft?.id === f.id"
         @select="draft = { ...f }"
       >
-        <HostChip v-if="hostOf(f)" :label="hostName(hostOf(f)!)" :group="hostOf(f)!.group" />
+        <HostChip :host="hostById(f.hostId)" />
         <UBadge
           :label="running.includes(f.id!) ? 'running' : 'stopped'"
           :variant="running.includes(f.id!) ? 'soft' : 'outline'"

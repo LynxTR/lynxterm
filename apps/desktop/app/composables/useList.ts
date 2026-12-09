@@ -11,9 +11,13 @@ export function useFilter<T>(list: () => T[], text: (item: T) => string) {
   return { filter, shown };
 }
 
-export function vaultList<T extends { name: string }>(list: Ref<T[]>, kind: string) {
+export function vaultList<T>(
+  list: Ref<T[]>,
+  kind: string,
+  by = (x: T) => (x as { name: string }).name,
+) {
   const refresh = async () => {
-    list.value = (await invoke<T[]>(`${kind}s_list`)).sort((a, b) => a.name.localeCompare(b.name));
+    list.value = (await invoke<T[]>(`${kind}s_list`)).sort((a, b) => by(a).localeCompare(by(b)));
   };
   const save = (item: T) =>
     invoke<string>(`${kind}_save`, { [kind]: item }).then((id) => refresh().then(() => id));

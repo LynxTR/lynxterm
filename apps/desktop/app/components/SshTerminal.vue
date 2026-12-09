@@ -25,6 +25,7 @@ const props = defineProps<{ target: SshTarget; closable?: boolean }>();
 const emit = defineEmits<{
   state: [SessionState];
   session: [number];
+  term: [Terminal];
   focus: [];
   close: [];
 }>();
@@ -77,13 +78,13 @@ const term = new Terminal({
 });
 const fit = new FitAddon();
 term.loadAddon(fit);
-// Fit once open and resize settled: each fit resizes server, shell redraws.
-useResizeObserver(
-  el,
-  useDebounceFn(() => term.element && fit.fit(), 120),
-);
-// Tab shown again (v-show): WebKitGTK drops hidden WebGL canvas, xterm only redraws on new output.
-useResizeObserver(el, ([e]) => e?.contentRect.width && term.refresh(0, term.rows - 1));
+const fitLater = useDebounceFn(() => term.element && fit.fit(), 120);
+useResizeObserver(el, ([e]) => {
+  // Fit once open and resize settled: each fit resizes server, shell redraws.
+  fitLater();
+  // Tab shown again (v-show): WebKitGTK drops hidden WebGL canvas, xterm only redraws on new output.
+  if (e?.contentRect.width) term.refresh(0, term.rows - 1);
+});
 let id: number | undefined;
 
 // With shell integration, shell marks command line start (OSC 133): read exact line from
@@ -537,6 +538,7 @@ onMounted(async () => {
   ctx.font = `${term.options.fontSize}px ${term.options.fontFamily}`;
   glyph = ctx.measureText("W").width;
   term.open(el.value!);
+  emit("term", term);
   screen.value = el.value!.querySelector<HTMLElement>(".xterm-screen");
   // GPU renderer; xterm's DOM one when WebGL missing or lost (too many tabs, driver reset).
   // WebGL cells are whole device pixels rounded down (7.8px glyph: 7px, squeezed): letter

@@ -101,14 +101,7 @@ const switchToKey = () =>
         ? await invoke<string>("key_generate", { name: h.name || h.host })
         : pick.keyId;
     await useKeys().refresh();
-    await invoke("key_install", { id, hostId: h.id, password: pick.password, useForHost: true });
-    await useHosts().refresh();
-    const name = keys.value.find((k) => k.id === id)?.name ?? "";
-    logActivity(h, {
-      kind: "key",
-      title: `Installed key ${name}`,
-      detail: "added to ~/.ssh/authorized_keys",
-    });
+    const name = await installKey(id, { hostId: h.id!, password: pick.password, useForHost: true });
     switchOpen.value = false;
     const keyOnly = available.value.find((s) => s.name === keyOnlyName);
     useToast().add({

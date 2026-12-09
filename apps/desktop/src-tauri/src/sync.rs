@@ -105,15 +105,19 @@ async fn call<T: DeserializeOwned>(req: reqwest::RequestBuilder) -> Result<T, St
     if signed_in && res.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err(SIGNED_OUT.into());
     }
+    Err(fail(res).await)
+}
+
+/// Worker's `{ error }`, else HTTP status.
+pub async fn fail(res: reqwest::Response) -> String {
     #[derive(Deserialize)]
     struct Fail {
         error: String,
     }
     let status = res.status();
-    Err(res
-        .json::<Fail>()
+    res.json::<Fail>()
         .await
-        .map_or_else(|_| status.to_string(), |f| f.error))
+        .map_or_else(|_| status.to_string(), |f| f.error)
 }
 
 fn base_url(url: &str) -> Result<String, String> {

@@ -57,9 +57,7 @@ defineShortcuts({
 });
 
 const selected = ref<string | null>(null);
-const selectedHost = computed(
-  () => hosts.value.find((h) => h.id === selected.value) ?? shown.value[0] ?? hosts.value[0],
-);
+const selectedHost = computed(() => hostById(selected.value) ?? shown.value[0] ?? hosts.value[0]);
 
 const editing = ref<SavedHost | null>(null);
 const isNew = computed(() => !!editing.value && !editing.value.id);

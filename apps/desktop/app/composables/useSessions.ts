@@ -1,7 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Terminal } from "@xterm/xterm";
 import type { SessionState, SshTarget } from "~/components/SshTerminal.vue";
 
-type Pane = { key: number; target: SshTarget; state: SessionState; session?: number };
+type Pane = {
+  key: number;
+  target: SshTarget;
+  state: SessionState;
+  session?: number;
+  term?: Terminal;
+  /** AI apps may read it. Memory only: ends with restart and lock. */
+  shared?: boolean;
+  readAt?: number;
+};
 export type Tab = { key: number; panes: Pane[] };
 
 const tabs = ref<Tab[]>([]);
@@ -14,10 +24,9 @@ const activePane = computed(
   () =>
     activeTab.value?.panes.find((p) => p.key === focusedPane.value) ?? activeTab.value?.panes[0],
 );
+const panes = computed(() => tabs.value.flatMap((t) => t.panes));
 const sessionFor = (h: { user: string; host: string; port: number }) =>
-  tabs.value
-    .flatMap((t) => t.panes)
-    .find((p) => p.session !== undefined && hostKey(p.target) === hostKey(h))?.session;
+  panes.value.find((p) => p.session !== undefined && hostKey(p.target) === hostKey(h))?.session;
 
 const pane = (target: SshTarget): Pane => ({
   key: nextKey++,
@@ -74,6 +83,7 @@ function runSnippet(s: { name: string; command: string }) {
 
 export const useSessions = () => ({
   tabs,
+  panes,
   runOn,
   current,
   focusedPane,

@@ -19,13 +19,16 @@ const lines = (text: string) => text.split("\n").length;
         from + i - 1
       }}</span>
     </span>
-    <div class="code-well">
+    <div
+      class="min-w-0 flex-1 overflow-x-auto border-l-2 border-primary/30 [scrollbar-width:thin] focus-within:border-primary focus-within:bg-muted"
+    >
       <div class="grid w-max min-w-full pe-3" :class="indent ? 'pl-6' : 'pl-2'">
         <pre
           aria-hidden="true"
           class="m-0 whitespace-pre text-highlighted [font:inherit] [grid-area:1/1]"
           v-html="highlightSh(code)"
         />
+        <!-- Text transparent: colored copy under it shows; caret and selection stay -->
         <textarea
           v-model="code"
           v-bind="$attrs"
@@ -33,7 +36,7 @@ const lines = (text: string) => text.split("\n").length;
           :rows="lines(code || placeholder || '')"
           wrap="off"
           spellcheck="false"
-          class="code-input [grid-area:1/1]"
+          class="w-full resize-none overflow-hidden bg-transparent p-0 whitespace-pre text-transparent caret-[var(--ui-text-highlighted)] outline-none [grid-area:1/1] selection:bg-primary/25 placeholder:text-dimmed placeholder:italic"
         />
       </div>
     </div>

@@ -32,6 +32,7 @@ watch(status, async (s) => {
   await Promise.all([sync.reload(), refreshKnownHosts(), refreshVaults()]);
   lastVault.value = openVault.value?.id ?? "";
   sync.start();
+  startAiShare();
 });
 
 const { tabs, current, closeTab, activePane, connect, runSnippet } = useSessions();
@@ -331,6 +332,13 @@ const syncDot = computed(
                       v-if="t.panes.length > 1"
                       name="i-ph-columns-duotone"
                       class="size-3.5 text-dimmed"
+                    />
+                    <UIcon
+                      v-if="t.panes.some((p) => p.shared)"
+                      name="i-ph-eye-duotone"
+                      class="size-3.5 text-primary"
+                      role="img"
+                      aria-label="Shared with AI apps"
                     />
                   </button>
                   <UButton

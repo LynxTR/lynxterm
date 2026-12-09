@@ -18,10 +18,7 @@ const tags = computed(() => {
   const t = props.host.tags ?? [];
   return t.length > 2 ? [...t.slice(0, 2), `+${t.length - 2}`] : t;
 });
-const ring = (r: number, pct: number) => {
-  const c = 2 * Math.PI * r;
-  return `${(c * Math.max(0, Math.min(100, pct))) / 100} ${c}`;
-};
+const ring = (pct: number) => `${Math.max(0, Math.min(100, pct))} 100`;
 const { worst: service } = useServiceHealth(() => props.host.id);
 const cpu = computed(() => props.last?.cpu ?? 0);
 const mem = computed(() => (props.last ? Math.round(memPct(props.last)) : 0));
@@ -81,11 +78,19 @@ const mem = computed(() => (props.last ? Math.round(memPct(props.last)) : 0));
                 cx="15"
                 cy="15"
                 r="12.5"
+                pathLength="100"
                 :class="alerting ? 'stroke-error' : 'stroke-success'"
-                :stroke-dasharray="ring(12.5, cpu)"
+                :stroke-dasharray="ring(cpu)"
               />
               <circle cx="15" cy="15" r="8" class="stroke-(--ui-bg-accented)" />
-              <circle cx="15" cy="15" r="8" class="stroke-info" :stroke-dasharray="ring(8, mem)" />
+              <circle
+                cx="15"
+                cy="15"
+                r="8"
+                pathLength="100"
+                class="stroke-info"
+                :stroke-dasharray="ring(mem)"
+              />
             </g>
           </svg>
         </span>

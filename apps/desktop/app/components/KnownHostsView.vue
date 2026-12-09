@@ -64,7 +64,7 @@ async function forget() {
         @select="selectedKey = keyOf(h)"
       >
         <UBadge :label="keyAlgorithm(h.algorithm).toLowerCase()" size="sm" class="font-mono" />
-        <HostChip v-if="savedFor(h)" :label="hostName(savedFor(h)!)" :group="savedFor(h)!.group" />
+        <HostChip v-if="savedFor(h)" :host="savedFor(h)" />
         <UBadge v-else label="no host" size="sm" class="font-mono" />
       </ListRow>
       <template #empty>

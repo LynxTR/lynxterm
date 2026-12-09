@@ -30,6 +30,7 @@ const hosts = ref<SavedHost[]>([]);
 export const hostItems = computed(() =>
   hosts.value.map((h) => ({ label: hostName(h), description: hostLabel(h), value: h.id! })),
 );
+export const hostById = (id?: string | null) => hosts.value.find((h) => h.id === id);
 export const savedHost = (h: { user: string; host: string; port: number }) =>
   hosts.value.find((x) => hostKey(x) === hostKey(h));
 

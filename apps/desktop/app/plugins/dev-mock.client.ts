@@ -48,6 +48,7 @@ export default defineNuxtPlugin(() => {
   const wanted = params.get("view");
   if (wanted) useView().value = wanted as View;
   type Item = Record<string, unknown>;
+  type A = Record<string, any>;
   const images = new Map<string, ArrayBuffer>();
   const upsert = (listKey: string, item: Item, idPrefix: string) => {
     const list = data[listKey] as Item[];
@@ -111,15 +112,7 @@ export default defineNuxtPlugin(() => {
       (data.keys_list as Item[]).push(key(id, name, 0));
       return id;
     },
-    key_install: ({
-      id,
-      hostId,
-      useForHost,
-    }: {
-      id: string;
-      hostId: string;
-      useForHost: boolean;
-    }) => {
+    key_install: ({ id, hostId, useForHost }: A) => {
       const h = (data.hosts_list as Item[]).find((x) => x.id === hostId);
       if (h && useForHost) h.keyId = id;
     },
@@ -247,15 +240,7 @@ export default defineNuxtPlugin(() => {
       params.has("shError")
         ? `sh: ${script.split("\n").length}: Syntax error: end of file unexpected (expecting "fi")`
         : null,
-    service_run: async ({
-      serviceId,
-      function: fn,
-      auth,
-    }: {
-      serviceId: string;
-      function: string;
-      auth: string;
-    }) => {
+    service_run: async ({ serviceId, function: fn, auth }: A) => {
       await new Promise((r) => setTimeout(r, 400));
       const builtin = serviceId.startsWith("builtin:") ? serviceId.slice(8) : "";
       if (builtin === "ssh" && fn === "preflight")
@@ -286,6 +271,10 @@ export default defineNuxtPlugin(() => {
         : { code: 1, output: "Running with default limits, not strict\n" };
     },
     service_command: ({ function: fn }: { function: string }) => `sh -c 'mock ${fn}'`,
+    mcp_token: ({ renew }: { renew: boolean }) =>
+      (renew ? "b7e1" : "3f9a").padEnd(64, "0c5d2e8a91f4"),
+    // AI read: what the app would get, before Rust scrubs saved passwords.
+    mcp_reply: ({ reply }: { reply: unknown }) => console.info("mcp_reply", reply),
     forwards_list: [
       {
         id: "f1",
@@ -462,15 +451,7 @@ export default defineNuxtPlugin(() => {
             entries: [dir("app"), { name: ".bashrc", isDir: false, size: 3771 }],
           };
     },
-    metrics: ({
-      session,
-      hostId,
-      action,
-    }: {
-      session: number | null;
-      hostId: string;
-      action: string;
-    }) => {
+    metrics: ({ session, hostId, action }: A) => {
       if (session === null && hostId === "h4") return Promise.reject("unreachable");
       const now = Math.floor(Date.now() / 1000);
       const line = (t: number) => {
@@ -531,9 +512,12 @@ export default defineNuxtPlugin(() => {
       ];
     },
   };
-  mockIPC((cmd, args) => {
-    const value = data[cmd];
-    // Copy, like real IPC: same array would hide changes from Vue.
-    return typeof value === "function" ? value(args) : structuredClone(value ?? null);
-  });
+  mockIPC(
+    (cmd, args) => {
+      const value = data[cmd];
+      // Copy, like real IPC: same array would hide changes from Vue.
+      return typeof value === "function" ? value(args) : structuredClone(value ?? null);
+    },
+    { shouldMockEvents: true },
+  );
 });

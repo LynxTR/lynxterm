@@ -9,7 +9,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::err;
 use crate::sync::HTTP;
-use crate::vault::{Open, Vault, new_id};
+use crate::vault::{Open, Vault, ensure_id, new_id};
 
 const KIND: &str = "note";
 const MAX_IMAGE: usize = 50 * 1024 * 1024;
@@ -91,15 +91,7 @@ async fn send(req: reqwest::RequestBuilder) -> Result<reqwest::Response, String>
     if res.status().is_success() {
         return Ok(res);
     }
-    #[derive(Deserialize)]
-    struct Fail {
-        error: String,
-    }
-    let status = res.status();
-    Err(res
-        .json::<Fail>()
-        .await
-        .map_or_else(|_| status.to_string(), |f| f.error))
+    Err(crate::sync::fail(res).await)
 }
 
 async fn upload(url: &str, token: &str, id: &str, data: Vec<u8>) -> Result<(), String> {
@@ -143,11 +135,7 @@ pub fn notes_list(vault: State<'_, Vault>) -> Result<Vec<Note>, String> {
 
 #[tauri::command]
 pub async fn note_save(vault: State<'_, Vault>, mut note: Note) -> Result<String, String> {
-    if note.id.is_empty() {
-        note.id = new_id();
-    } else if !note.id.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("Not a saved item".into());
-    }
+    ensure_id(&mut note.id)?;
     let gone = vault.with(|v| {
         let old = v
             .get_kind::<Note>(&note.id, KIND)

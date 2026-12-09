@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
+import { useFileDialog } from "@vueuse/core";
 
 const { notes, save, remove } = useNotes();
 const { url: syncUrl, skipped, images: workerImages, imagesOpen } = useSync();
@@ -44,7 +45,6 @@ watch(
 );
 
 const adding = ref(false);
-const picker = ref<HTMLInputElement>();
 const viewing = ref<NoteImage | null>(null);
 
 function askR2() {
@@ -84,15 +84,9 @@ function onPaste(e: ClipboardEvent) {
   add(files);
 }
 
-function onPick() {
-  add([...(picker.value?.files ?? [])]);
-  picker.value!.value = "";
-}
-
-function retry(img: NoteImage) {
-  missing.delete(img.id);
-  load(img);
-}
+// reset: same file picked again still fires.
+const picker = useFileDialog({ accept: "image/*", multiple: true, reset: true });
+picker.onChange((files) => add([...(files ?? [])]));
 </script>
 
 <template>
@@ -179,7 +173,7 @@ function retry(img: NoteImage) {
                 type="button"
                 class="grid size-full place-items-center"
                 :title="img.name"
-                @click="missing.has(img.id) ? retry(img) : (viewing = img)"
+                @click="missing.has(img.id) ? load(img) : (viewing = img)"
               >
                 <img
                   v-if="srcs.get(img.id)"
@@ -209,7 +203,7 @@ function retry(img: NoteImage) {
               type="button"
               class="grid size-24 place-items-center rounded-md border border-dashed border-accented text-xs text-muted hover:text-default"
               :disabled="adding"
-              @click="picker?.click()"
+              @click="picker.open()"
             >
               <span class="flex flex-col items-center gap-1">
                 <UIcon
@@ -229,7 +223,6 @@ function retry(img: NoteImage) {
               Connect R2 to add images
             </button>
           </div>
-          <input ref="picker" type="file" accept="image/*" multiple hidden @change="onPick" />
         </UFormField>
         <UButton color="primary" type="submit" label="Save" class="self-end" />
       </form>

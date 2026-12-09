@@ -5,13 +5,14 @@ import { logBook, spark, tokens, type Group, type Level } from "~/composables/lo
 import type { LogSource } from "~/composables/useLogs";
 
 const { logs, save, remove } = useLogs();
+const settings = useSettings();
+const { sharedLog, logReadAt } = useAiShare();
 const { hosts } = useHosts();
 const view = useView();
-const hostOf = (id: string) => hosts.value.find((h) => h.id === id);
 const fileName = (path: string) => path.split("/").at(-1) || path;
 const { filter, shown } = useFilter(
   () => logs.value,
-  (s) => `${s.path} ${hostOf(s.hostId) ? hostName(hostOf(s.hostId)!) : ""}`,
+  (s) => `${s.path} ${hostById(s.hostId) ? hostName(hostById(s.hostId)!) : ""}`,
 );
 const selected = ref<string | null>(null);
 const source = computed(() => logs.value.find((s) => s.id === selected.value));
@@ -36,7 +37,7 @@ async function add() {
   adding.value = false;
 }
 async function forget(s: LogSource) {
-  const h = hostOf(s.hostId);
+  const h = hostById(s.hostId);
   const ok = await askConfirm({
     title: `Delete ${fileName(s.path)}?`,
     description: "Removes it from your vault on every device. The file on the server stays.",
@@ -70,6 +71,7 @@ let tail: number | null = null;
 let run = 0;
 
 function close() {
+  if (sharedLog.value && sharedLog.value.id === live.value) sharedLog.value = null;
   run++;
   if (tail !== null) invoke("logs_stop", { id: tail });
   tail = null;
@@ -78,7 +80,10 @@ function close() {
 }
 
 async function open(s: LogSource) {
+  // Reconnect keeps sharing; book getter follows the new book.
+  const kept = sharedLog.value?.id === s.id ? sharedLog.value : null;
   close();
+  sharedLog.value = kept;
   const mine = run;
   book = logBook(STRICTNESS[strictness.value]);
   reset();
@@ -118,6 +123,20 @@ async function open(s: LogSource) {
   }
 }
 onBeforeUnmount(close);
+
+const sharing = computed(() => !!live.value && sharedLog.value?.id === live.value);
+function toggleShare() {
+  const s = source.value;
+  if (sharing.value || !s) return void (sharedLog.value = null);
+  const h = hostById(s.hostId);
+  sharedLog.value = {
+    id: s.id!,
+    file: s.path,
+    host: h ? hostName(h) : "a host no longer saved",
+    book: () => book,
+    state: () => (state.value === "live" ? (paused.value ? "paused" : "following") : state.value),
+  };
+}
 
 function follow() {
   paused.value = !paused.value;
@@ -275,6 +294,8 @@ const parts = (text: string) =>
     const name = t.match(/^<([a-z*]+)>$/)?.[1];
     return name ? { text: name === "*" ? "any" : name, chip: chips[name] } : { text: t };
   });
+const PatternText = (p: { text: string; chip: string }) =>
+  parts(p.text).map((t) => (t.chip ? h("span", { class: [p.chip, t.chip] }, t.text) : t.text));
 const sparkPath = (g: Group) => {
   const values = spark(g, now.value.getTime());
   const max = Math.max(1, ...values);
@@ -334,11 +355,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
           adding = false;
         "
       >
-        <HostChip
-          v-if="hostOf(s.hostId)"
-          :label="hostName(hostOf(s.hostId)!)"
-          :group="hostOf(s.hostId)!.group"
-        />
+        <HostChip :host="hostById(s.hostId)" />
         <UBadge
           v-if="live === s.id && state === 'live'"
           label="live"
@@ -407,11 +424,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
     <main v-else-if="source" ref="pane" class="pane gap-3">
       <div class="flex flex-wrap items-center gap-3">
         <h2 class="t-heading">{{ fileName(source.path) }}</h2>
-        <HostChip
-          v-if="hostOf(source.hostId)"
-          :label="hostName(hostOf(source.hostId)!)"
-          :group="hostOf(source.hostId)!.group"
-        />
+        <HostChip :host="hostById(source.hostId)" />
         <UBadge
           v-if="state === 'live'"
           :color="paused ? 'neutral' : 'success'"
@@ -427,7 +440,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
         </UBadge>
         <UBadge v-else-if="state === 'connecting'" label="connecting" variant="outline" />
         <UBadge v-else-if="state === 'ended'" label="stopped" variant="outline" />
-        <div class="ml-auto flex items-center gap-2">
+        <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
           <UFieldGroup size="sm">
             <UButton
               label="Patterns"
@@ -460,6 +473,28 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
             variant="outline"
             @click="open(source)"
           />
+          <UButton
+            v-if="settings.aiShare && live === source.id"
+            :label="sharing ? 'Shared' : 'Share'"
+            size="sm"
+            :color="sharing ? 'primary' : 'neutral'"
+            :variant="sharing ? 'soft' : 'outline'"
+            :aria-pressed="sharing"
+            :title="
+              sharing ? 'AI apps can read this log. Click to stop.' : 'Let AI apps read this log'
+            "
+            @click="toggleShare"
+          >
+            <template #leading>
+              <!-- re-keyed on each read: flashes once -->
+              <UIcon
+                :key="logReadAt"
+                name="i-ph-eye-duotone"
+                class="size-4"
+                :class="sharing && 'lt-read'"
+              />
+            </template>
+          </UButton>
           <UButton label="Delete" size="sm" variant="ghost" @click="forget(source)" />
         </div>
       </div>
@@ -529,10 +564,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
           <template v-for="h in hidden" :key="h">
             <UBadge v-if="byId(h)" variant="outline" size="sm" class="max-w-80 font-mono">
               <span class="truncate">
-                <template v-for="(t, j) in parts(template(byId(h)!))" :key="j">
-                  <span v-if="t.chip" class="rounded px-0.5" :class="t.chip">{{ t.text }}</span>
-                  <template v-else>{{ t.text }}</template>
-                </template>
+                <PatternText :text="template(byId(h)!)" chip="rounded px-0.5" />
               </span>
               <span class="text-dimmed">{{ fmt(byId(h)!.count) }}</span>
               <template #trailing>
@@ -614,12 +646,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
                 :class="expanded === g.id && 'rotate-90'"
               />
               <span class="truncate font-mono text-xs leading-6">
-                <template v-for="(t, i) in parts(template(g))" :key="i">
-                  <span v-if="t.chip" class="rounded px-1 py-px font-medium" :class="t.chip">{{
-                    t.text
-                  }}</span>
-                  <template v-else>{{ t.text }}</template>
-                </template>
+                <PatternText :text="template(g)" chip="rounded px-1 py-px font-medium" />
               </span>
               <UBadge v-if="g.fresh" label="new" color="primary" size="sm" class="shrink-0" />
               <UBadge
@@ -683,12 +710,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
                 class="flex flex-wrap items-center gap-1.5"
               >
                 <span class="max-w-60 truncate font-mono text-xs">
-                  <template v-for="(t, j) in parts(v.t)" :key="j">
-                    <span v-if="t.chip" class="rounded px-1 py-px font-medium" :class="t.chip">{{
-                      t.text
-                    }}</span>
-                    <template v-else>{{ t.text }}</template>
-                  </template>
+                  <PatternText :text="v.t" chip="rounded px-1 py-px font-medium" />
                 </span>
                 <UBadge
                   v-for="x in v.top"
