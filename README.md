@@ -30,6 +30,10 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
     <td><img src="docs/screenshots/forwards.webp" alt="Port forwarding"></td>
     <td><img src="docs/screenshots/sync.webp" alt="Sync settings"></td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/passwords.webp" alt="Passwords"></td>
+    <td><img src="docs/screenshots/notes.webp" alt="Notes with images"></td>
+  </tr>
 </table>
 
 ## Terminal and SFTP
