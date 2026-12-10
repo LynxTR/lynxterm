@@ -144,10 +144,32 @@ term.parser.registerOscHandler(133, (data) => {
   else {
     const command = data[0] === "C" && promptStart ? readLine(promptStart) : "";
     if (command) record(historyKey, command);
+    if (data[0] === "C") started(command);
+    if (data[0] === "D") ended(data);
     promptStart = null;
   }
   return true;
 });
+
+// For list_commands: C at output start, D at next prompt with `;status` when one ran.
+const ran = commandsOf(term);
+function started(command: string) {
+  ran.push({ command, start: Date.now(), exit: null, from: term.registerMarker(0) });
+  for (const old of ran.splice(0, ran.length - 50)) old.from?.dispose();
+}
+function ended(data: string) {
+  const r = ran.at(-1);
+  if (!r || r.end) return;
+  const b = term.buffer.active;
+  const lost = !r.from || r.from.isDisposed;
+  const output = rangeText(b, lost ? 0 : r.from!.line, b.baseY + b.cursorY + (b.cursorX ? 1 : 0));
+  // Hidden before clip: a key cut in half would show its tail.
+  r.output = clip(`${lost ? "[start scrolled away]\n" : ""}${hideSecrets(output)}`);
+  r.exit = /^D;\d+$/.test(data) ? Number(data.slice(2)) : null;
+  r.end = Date.now();
+  r.from?.dispose();
+  r.from = undefined;
+}
 
 const alternate = ref(false);
 term.buffer.onBufferChange((b) => {

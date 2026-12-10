@@ -21,7 +21,13 @@ pub struct LogSource {
     #[serde(default)]
     id: String,
     host_id: String,
+    /// File path; docker: container, or services when project set (none: all); journal: unit.
     path: String,
+    /// "" file, "docker", "journal".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    project: String,
 }
 
 crate::kind_commands!(logs_list, log_save(log): LogSource, KIND);
@@ -47,14 +53,68 @@ pub(crate) fn quote(s: &str) -> String {
     }
 }
 
+/// Container, service, project, unit: no leading dash, never read as an option.
+fn name(s: &str) -> Result<String, String> {
+    let ok = s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.@:-".contains(c));
+    ok.then(|| quote(s))
+        .ok_or_else(|| format!("Not a container, service or unit name: {s}"))
+}
+
 /// First line: server's UTC offset (`+0100`), so zone-less stamps place right. No pty: `read`
-/// waits on stdin, EOF from stop or dropped link kills tail, quiet file or not. One line: bash
-/// reads its script byte by byte, so a separate `read` would swallow the `kill` line.
-fn script(path: &str) -> String {
-    format!(
-        "date +%z\ntail -n 1000 -F -- {} 2>&1 & read -r _; kill $! 2>/dev/null\n",
-        quote(path)
-    )
+/// waits on stdin, EOF from stop or dropped link ends it, quiet source or not. `read` and kill
+/// share last line: bash reads its script byte by byte, so a separate `read` would swallow it.
+/// Docker, journal: rerun when it exits (container recreated), backoff to 60 s, `--since` a second
+/// before exit: whole-second stamps, a few lines twice beats lines lost. `\x1e<mark>` lines: run and exit code, mark unguessable to the
+/// source. `kill 0`: sshd gave the session its own process group, loop and children go too.
+fn script(kind: &str, path: &str, project: &str, mark: &str) -> Result<String, String> {
+    let (run, first, since) = match kind {
+        "" | "file" => {
+            return Ok(format!(
+                "date +%z\ntail -n 1000 -F -- {} 2>&1 & read -r _; kill $! 2>/dev/null\n",
+                quote(path)
+            ));
+        }
+        "docker" if !project.is_empty() => {
+            let services: Result<Vec<_>, _> = path.split_whitespace().map(name).collect();
+            let run = format!(
+                "docker compose -p {} logs -f --no-color --timestamps $S {}",
+                name(project)?,
+                services?.join(" ")
+            );
+            (run, "--tail 1000", "--since ")
+        }
+        "docker" => {
+            let run = format!("docker logs -f --timestamps $S {}", name(path.trim())?);
+            (run, "--tail 1000", "--since ")
+        }
+        "journal" => {
+            let run = format!("journalctl -f -o short-iso $S -u {}", name(path.trim())?);
+            (run, "-n 1000", "--since @")
+        }
+        _ => return Err(format!("Unknown log source: {kind}")),
+    };
+    if mark.len() < 16 || !mark.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Bad source mark".into());
+    }
+    Ok(format!(
+        r#"date +%z
+(S='{first}'; d=1
+while :; do
+printf '\036{mark} run\n'
+s=$(date +%s)
+{run} 2>&1
+c=$?
+e=$(date +%s)
+printf '\n\036{mark} exit %s\n' "$c"
+[ $((e - s)) -gt 60 ] && d=1
+sleep $d
+[ $d -lt 60 ] && d=$((d * 2))
+S="{since}$((e - 1))"
+done) & read -r _; kill 0
+"#
+    ))
 }
 
 #[tauri::command]
@@ -67,15 +127,19 @@ pub async fn logs_tail(
     tails: State<'_, Tails>,
     host_id: String,
     path: String,
+    kind: String,
+    project: String,
+    mark: String,
     on_data: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
+    let script = script(&kind, &path, &project, &mark)?;
     let vault_id = vault.id()?;
     let start = async {
         let handle = watched.pick(&sessions, &vault, None, &host_id).await?;
         let opened = async {
             let channel = handle.channel_open_session().await?;
             channel.exec(true, "sh -s").await?;
-            channel.data(script(&path).as_bytes()).await?;
+            channel.data(script.as_bytes()).await?;
             Ok::<_, russh::Error>(channel)
         };
         // Dead pooled link: next try reconnects.
@@ -131,9 +195,14 @@ pub fn logs_stop(tails: State<'_, Tails>, id: u32) {
 mod tests {
     use super::{quote, script};
 
+    const MARK: &str = "0123456789abcdef";
+    fn file(path: &str) -> String {
+        script("", path, "", "").unwrap()
+    }
+
     #[test]
     fn path_stays_one_argument() {
-        let s = script("/var/log/it's; rm -rf ~");
+        let s = file("/var/log/it's; rm -rf ~");
         assert!(
             s.contains(r"-- '/var/log/it'\''s; rm -rf ~' 2>&1 & read"),
             "{s}"
@@ -164,7 +233,7 @@ mod tests {
             };
             let mut stdin = child.stdin.take().unwrap();
             stdin
-                .write_all(script(log.to_str().unwrap()).as_bytes())
+                .write_all(file(log.to_str().unwrap()).as_bytes())
                 .unwrap();
             std::thread::sleep(Duration::from_millis(300));
             drop(stdin);
@@ -177,6 +246,103 @@ mod tests {
                 .unwrap();
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(text.lines().nth(1) == Some("one"), "{sh}: {text}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_never_become_options_or_code() {
+        let compose = script("docker", "api web", "shop", MARK).unwrap();
+        assert!(
+            compose.contains(
+                "docker compose -p 'shop' logs -f --no-color --timestamps $S 'api' 'web' 2>&1"
+            ),
+            "{compose}"
+        );
+        assert!(
+            script("docker", "web", "", MARK)
+                .unwrap()
+                .contains("docker logs -f --timestamps $S 'web' 2>&1")
+        );
+        assert!(
+            script("journal", "nginx.service", "", MARK)
+                .unwrap()
+                .contains("-u 'nginx.service'")
+        );
+        for bad in ["-f", "a;b", "$(id)", "a'b", "", "a b"] {
+            assert!(script("docker", bad, "", MARK).is_err(), "{bad}");
+            assert!(script("journal", bad, "", MARK).is_err(), "{bad}");
+        }
+        assert!(script("docker", "web", "--all", MARK).is_err());
+        assert!(script("docker", "web", "", "short").is_err());
+        assert!(script("docker", "web", "", "0123456789abcdeg").is_err());
+        assert!(script("exec", "web", "", MARK).is_err());
+    }
+
+    /// Fake docker: exits 3 first, then hangs. Loop reruns with --since; stop ends loop and
+    /// the hanging child (output would never close otherwise).
+    #[test]
+    #[cfg(unix)]
+    fn reruns_with_since_and_stop_ends_everything() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("lynxterm-loop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("docker");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho \"args: $*\"\n[ -e {0}/ran ] && exec sleep 30\n: > {0}/ran\nexit 3\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for sh in ["sh", "bash"] {
+            let _ = std::fs::remove_file(dir.join("ran"));
+            let Ok(mut child) = Command::new(sh)
+                .arg("-s")
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                )
+                // Own group: `kill 0` must not hit the test runner.
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+            else {
+                continue;
+            };
+            let mut stdin = child.stdin.take().unwrap();
+            let s = script("docker", "web", "", MARK).unwrap();
+            stdin.write_all(s.as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(1800));
+            drop(stdin);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(child.wait_with_output()));
+            let out = rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{sh}: loop outlived stop"))
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            // Blank line before each exit: a last line with no newline can't swallow it.
+            let lines: Vec<_> = text.lines().skip(1).filter(|l| !l.is_empty()).collect();
+            let run = format!("\x1e{MARK} run");
+            assert_eq!(lines[0], run, "{sh}: {text}");
+            assert_eq!(
+                lines[1], "args: logs -f --timestamps --tail 1000 web",
+                "{sh}"
+            );
+            assert_eq!(lines[2], format!("\x1e{MARK} exit 3"), "{sh}");
+            assert_eq!(lines[3], run, "{sh}");
+            assert!(
+                lines[4].starts_with("args: logs -f --timestamps --since 1"),
+                "{sh}: {text}"
+            );
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -315,10 +315,19 @@ export default defineNuxtPlugin(() => {
     logs_list: [
       { id: "l1", hostId: "h1", path: "/var/log/app/api.log" },
       { id: "l2", hostId: "h2", path: "/var/log/nginx/error.log" },
+      { id: "l3", hostId: "h1", path: "api web nginx", kind: "docker", project: "shop" },
     ],
     log_save: ({ log }: { log: Item }) => upsert("logs_list", log, "l"),
     // Backlog over the last 25 minutes, then a few lines a second; errors start after 20 s.
-    logs_tail: ({ onData }: { onData: Channel<ArrayBuffer> }) => {
+    logs_tail: ({
+      onData,
+      kind,
+      mark,
+    }: {
+      onData: Channel<ArrayBuffer>;
+      kind: string;
+      mark: string;
+    }) => {
       const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]!;
       const n = (max: number) => Math.floor(Math.random() * max);
       const ip = () => pick(["81.22.140.7", "10.0.4.1", "91.198.3.44", `10.0.4.${n(255)}`]);
@@ -347,6 +356,12 @@ export default defineNuxtPlugin(() => {
         onData.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
       const backlog = Array.from({ length: 400 }, (_, i) => line(started - (400 - i) * 3750));
       setTimeout(() => send(`+0000\n${backlog.join("")}`), 300);
+      // Docker: container recreated at 8 s, back at 10 s.
+      if (kind === "docker") {
+        send(`\x1e${mark} run\n`);
+        setTimeout(() => send(`\x1e${mark} exit 137\n`), 8000);
+        setTimeout(() => send(`\x1e${mark} run\n`), 10_000);
+      }
       const id = tails.length;
       tails.push(
         window.setInterval(
@@ -449,6 +464,10 @@ export default defineNuxtPlugin(() => {
           return echo(`${typed}\n${osc("633;Ready;1")}${hooked(osc("133;D"))}`);
         }
         if (typed.startsWith("\x1b[")) return; // xterm answering query below
+        // Snippets and AI suggestions write a whole line at once.
+        if (typed.length > 1 && /[\r\x15]/.test(typed))
+          return void [...typed].forEach((c) => shells[id]!(c));
+        if (typed === "\x15") return echo(`\r\x1b[K\x1b[32m\u276f\x1b[0m ${(line = "")}`);
         if (typed === "\x7f") return echo(((line = line.slice(0, -1)), "\b \b"));
         if (typed !== "\r") return echo(((line += typed), typed));
         const cmd = line.trim();

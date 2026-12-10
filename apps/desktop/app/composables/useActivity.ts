@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Activity = {
   at: number; // unix seconds
-  kind: "snippet" | "key" | "upload" | "download" | "monitoring" | "integration" | "service";
+  kind: "snippet" | "key" | "upload" | "download" | "monitoring" | "integration" | "service" | "ai";
   title: string;
   detail?: string;
   ok?: boolean;

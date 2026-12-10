@@ -8,11 +8,15 @@ const defaults = {
   localEcho: true,
   setupLine: true,
   aiShare: false,
+  /** AI apps may show a command for the user to run. */
+  aiPropose: false,
   // Unlisted sections: 60.
   syncEvery: { hosts: 5, history: 1440 } as Record<string, number>,
   unwatchedHosts: [] as string[],
   noHistoryHosts: [] as string[],
   integratedHosts: [] as string[],
+  /** Host keys where AI suggestions are off. */
+  noProposeHosts: [] as string[],
   monitoring: {
     rules: structuredClone(DEFAULT_RULES),
     overrides: {} as Record<string, Partial<Record<Metric, Rule>>>,
@@ -51,7 +55,7 @@ export const isWatched = (h: { id?: string; keyId?: string }) =>
 export const setWatched = (h: { id?: string }, on: boolean) => setIn("unwatchedHosts", h.id!, !on);
 
 export function setIn(
-  key: "unwatchedHosts" | "noHistoryHosts" | "integratedHosts",
+  key: "unwatchedHosts" | "noHistoryHosts" | "integratedHosts" | "noProposeHosts",
   item: string,
   present: boolean,
 ) {

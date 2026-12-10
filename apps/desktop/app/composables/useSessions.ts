@@ -11,6 +11,8 @@ type Pane = {
   /** AI apps may read it. Memory only: ends with restart and lock. */
   shared?: boolean;
   readAt?: number;
+  /** Command an AI app showed, waiting for Run, Edit or Dismiss. */
+  proposal?: { command: string; reason: string; risks: string[]; blind: boolean };
 };
 export type Tab = { key: number; panes: Pane[] };
 

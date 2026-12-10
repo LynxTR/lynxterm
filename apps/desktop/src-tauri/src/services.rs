@@ -27,9 +27,10 @@ const FUNCTIONS: [&str; 8] = [
 const BACKGROUND: [&str; 3] = ["detect", "preflight", "check"];
 /// Bundled services (/services) by file name, id builtin:<name>. Frontend bundles same folder;
 /// test keeps list matching.
-const BUILTIN: [(&str, &str); 7] = [
+const BUILTIN: [(&str, &str); 8] = [
     ("bun", include_str!("../../../../services/bun.sh")),
     ("deno", include_str!("../../../../services/deno.sh")),
+    ("docker", include_str!("../../../../services/docker.sh")),
     ("go", include_str!("../../../../services/go.sh")),
     ("node", include_str!("../../../../services/node.sh")),
     ("php", include_str!("../../../../services/php.sh")),

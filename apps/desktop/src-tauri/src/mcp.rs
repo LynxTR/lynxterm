@@ -1,5 +1,5 @@
 //! Local MCP server (streamable HTTP, plain JSON replies). AI apps read terminals the user
-//! shares, nothing more: no typing, no vault items. Window reads xterm text; saved passwords
+//! shares and may show a command for the user to run; no typing, no vault items. Window reads xterm text; saved passwords
 //! scrubbed here, since window never holds them.
 
 use std::collections::HashMap;
@@ -32,8 +32,9 @@ use crate::vault::Vault;
 pub const PORT: u16 = 7428;
 const MAX_BODY: usize = 64 * 1024;
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const INSTRUCTIONS: &str = "Lynxterm is an SSH client. These tools are read only: you can't \
-type into terminals or run anything. Tell the user what to run, then read again to see the \
+const INSTRUCTIONS: &str = "Lynxterm is an SSH client. You can't type into terminals or run \
+anything. Tell the user what to run, or, if they turned it on, show it on their terminal with \
+propose_command: they press Run, edit it first or dismiss it. Then read again to see the \
 result. Terminals and logs show only after the user shares them. list_services shows what \
 Lynxterm knows about a host's software and health checks. To suggest a new service, log or \
 snippet the user can add, read guide first and follow its rules. Private keys, API tokens and \
@@ -282,12 +283,59 @@ fn tools() -> Value {
                 "annotations": { "readOnlyHint": true, "openWorldHint": false },
             },
             {
+                "name": "list_commands",
+                "title": "Commands run in a shared terminal",
+                "description": "Commands the user ran in a shared terminal, newest last: \
+        command line, start and end time (UTC), exit code (null while running), and output, first and \
+        last lines when long. Needs Lynxterm's shell integration (bash or zsh); commands inside sudo -i, \
+        su or a nested ssh show as the one outer command. Read only.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer", "description": "From list_terminals" },
+                        "last": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 },
+                    },
+                    "required": ["id"],
+                },
+                "annotations": { "readOnlyHint": true, "openWorldHint": false },
+            },
+            {
+                "name": "propose_command",
+                "title": "Suggest a command in a shared terminal",
+                "description": "Show the user a command on a shared terminal, with your reason. \
+        Nothing runs until they press Run; they can edit it first or dismiss it. One line, shown in \
+        full: join steps with &&. Risky words (rm, stop, kill, DROP, overwriting > redirects) get a \
+        warning. Works only after the user turns on suggestions in Lynxterm's AI settings, and not on \
+        hosts they turned it off for. Returns at once; call list_commands or read_terminal later to \
+        see what happened. A newer suggestion replaces an unanswered one.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer", "description": "From list_terminals" },
+                        "command": { "type": "string", "maxLength": 2000 },
+                        "reason": {
+                            "type": "string",
+                            "maxLength": 300,
+                            "description": "One sentence: what it does and why",
+                        },
+                    },
+                    "required": ["id", "command", "reason"],
+                },
+                "annotations": {
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "openWorldHint": false,
+                },
+            },
+            {
                 "name": "list_services",
                 "title": "Services on a shared terminal's host",
                 "description": "What Lynxterm tracks on the host of a shared terminal: \
         installed software and versions, available updates, and health checks (ok, warning, critical) \
-        with their result line. Last results Lynxterm already has; nothing runs on the server. \
-        buttons: what the user can press in Lynxterm's host card (Hosts page).",
+        with their result line and details (Docker: every container's state, health, restarts). \
+        usage: last CPU, memory, disk and load sample, when Lynxterm monitors the host. Last results \
+        Lynxterm already has; nothing runs on the server. buttons: what the user can press in \
+        Lynxterm's host card (Hosts page).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -300,10 +348,14 @@ fn tools() -> Value {
             {
                 "name": "read_log",
                 "title": "Read the shared log",
-                "description": "The log file the user shared from Lynxterm's Logs page, as \
-        Lynxterm folds it: patterns of repeated and similar lines (most frequent first, with level, \
-        count, minutes since last seen; <*>, <num>, <ip>, <path>, <uuid>, <hex> mark parts that vary) \
-        and the most recent lines.",
+                "description": "The log the user shared from Lynxterm's Logs page (a file, \
+        Docker containers or a systemd unit), as Lynxterm folds it: patterns of repeated and similar \
+        lines, most frequent first, and the most recent lines. <*>, <num>, <ip>, <path>, <uuid>, <hex> \
+        mark parts that vary; values lists the most common ones. JSON lines are read by their fields \
+        (level, msg, method, url, status, err). Times are UTC, from the line itself when it has one. \
+        count covers every line since the user opened the log (last 1000 lines of backlog included), \
+        countSinceOpened only lines that arrived after; values and recentLines come from the last \
+        linesKept lines. state says whether the source still runs.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -311,6 +363,15 @@ fn tools() -> Value {
                             "type": "string",
                             "enum": ["error", "warn", "info", "debug"],
                             "description": "This level and worse only",
+                        },
+                        "since": {
+                            "type": "string",
+                            "description": "Only lines at or after this time, ISO 8601 \
+        (2026-12-10T12:00:00Z). Pattern counts to the minute.",
+                        },
+                        "match": {
+                            "type": "string",
+                            "description": "Only patterns and lines containing this text, any case",
                         },
                         "patterns": { "type": "integer", "minimum": 1, "maximum": 300, "default": 50 },
                         "lines": {
@@ -520,6 +581,8 @@ mod tests {
             [
                 "list_terminals",
                 "read_terminal",
+                "list_commands",
+                "propose_command",
                 "list_services",
                 "read_log",
                 "guide"

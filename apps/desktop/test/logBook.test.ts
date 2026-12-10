@@ -1,5 +1,13 @@
 import { expect, test } from "vite-plus/test";
-import { logBook, mask, parseLine, spark, toEpoch } from "../app/composables/logBook";
+import {
+  countSince,
+  logBook,
+  mask,
+  parseLine,
+  spark,
+  toEpoch,
+  values,
+} from "../app/composables/logBook";
 
 const now = Date.UTC(2026, 11, 8, 9, 30);
 
@@ -82,4 +90,165 @@ test("wildcards count as differences, so templates can't drift loose", () => {
     ["job <*> done in queue <*> now", 3],
     ["job d failed in queue z now", 1],
   ]);
+});
+
+const fold = (lines: string[], at = now) => {
+  const book = logBook();
+  for (const l of lines) book.push(l, at);
+  return book;
+};
+const shape = (book: ReturnType<typeof logBook>) =>
+  book.groups.map((g) => [g.level, g.tokens.join(" "), g.count]);
+
+test("levels: pino, string levels, logfmt, nginx, Go, plain words", () => {
+  const cases: [string, string][] = [
+    ['web-2-1  | {"level":50,"time":1765324800000,"pid":28,"msg":"render failed"}', "error"],
+    ['web-1  | {"level":40,"msg":"slow"}', "warn"],
+    ['{"level":30,"msg":"err is fine here"}', "info"],
+    ['{"level":"ERROR","msg":"x"}', "error"],
+    ['{"severity":"warning","message":"x"}', "warn"],
+    ['{"lvl":"dpanic","msg":"x"}', "error"],
+    ['{"level":3,"short_message":"gelf"}', "error"],
+    ["time=2026-12-10T12:00:00Z level=error msg=boom", "error"],
+    ["2026/12/10 12:00:00 [crit] 7#7: out of fds", "error"],
+    ["2026/12/10 12:00:00 [emerg] 7#7: bind() failed", "error"],
+    ["2026/12/10 12:00:00 WARN msg key=val", "warn"],
+    ["api-1  | 2026/12/10 12:00:00 WARN slow query ms=900", "warn"],
+    ["[qwik] QWIK ERROR Error: Code(Q-13)", "error"],
+    ["panic: runtime error: index out of range [5] with length 3", "error"],
+  ];
+  for (const [line, level] of cases)
+    expect([line, parseLine(line, 0, now).level]).toEqual([line, level]);
+});
+
+test("JSON record: source kept, time read, text from fields", () => {
+  const p = parseLine(
+    'web-2-1  | {"level":30,"time":1765324800000,"req":{"method":"GET","url":"/manifest.json?v=3&token=x"},"res":{"statusCode":404},"msg":"request completed"}',
+    0,
+    now,
+  );
+  expect(p).toMatchObject({
+    source: "web-2-1",
+    at: 1765324800000,
+    level: "info",
+    text: "GET /manifest.json?<*> 404 request completed",
+    lit: 2,
+  });
+  const err = parseLine(
+    '{"level":50,"msg":"handler failed","err":{"type":"TypeError","message":"x is undefined"}}',
+    0,
+    now,
+  );
+  expect(err.text).toBe("handler failed TypeError: x is undefined");
+  // Docker's stamp wins: UTC, exact.
+  const stamped = parseLine(
+    'web-1  | 2026-12-08T09:00:00.123456789Z {"level":50,"time":1,"msg":"x"}',
+    0,
+    now,
+  );
+  expect(stamped).toMatchObject({ at: Date.UTC(2026, 11, 8, 9, 0, 0, 123), level: "error" });
+  expect(parseLine('{"level":50,"pid":1}', 0, now)).toMatchObject({
+    level: "error",
+    text: '{"level":50,"pid":1}',
+  });
+});
+
+test("status stays literal, same pattern across containers, values kept", () => {
+  const line = (src: string, url: string, status: number) =>
+    `${src}  | {"level":30,"req":{"method":"GET","url":"${url}"},"res":{"statusCode":${status}},"msg":"request completed"}`;
+  const book = fold([
+    line("web-1", "/manifest.json", 404),
+    line("web-2-1", "/manifest.json", 404),
+    line("web-1", "/home", 200),
+    line("web-2-1", "/about", 200),
+    line("web-1", "/manifest.json", 404),
+  ]);
+  expect(shape(book)).toEqual([
+    ["info", "GET <path> 404 request completed", 3],
+    ["info", "GET <path> 200 request completed", 2],
+  ]);
+  const g = book.groups[0]!;
+  expect([...g.sources]).toEqual([
+    ["web-1", 2],
+    ["web-2-1", 1],
+  ]);
+  const mine = book.lines.filter((e) => e.group === g);
+  expect(values(g, mine)).toEqual([{ t: "<path>", top: [["/manifest.json", 3]], more: 0 }]);
+});
+
+test("stack traces fold into one record, per container", () => {
+  const book = fold([
+    'web-1  | {"level":50,"msg":"render failed"}',
+    "web-1  |     at fn (file:///app/server/q-xxx.js:1:234)",
+    "web-2-1  | GET / ok",
+    "web-1  |     at process.processTicksAndRejections (node:internal/process/task_queues:95:5)",
+    "web-1  |   [cause]: Error: socket hang up",
+    "web-1  | }",
+  ]);
+  expect(book.total).toBe(2);
+  // web-2-1 line between: web-1's frames still go to web-1's record.
+  expect(book.lines[0]!.more).toHaveLength(4);
+  expect(book.lines[1]!.more).toHaveLength(0);
+  const plain = fold([
+    "TypeError: x is undefined",
+    "at handler (/app/x.js:10:3)",
+    "    at next (/app/y.js:1:1)",
+    "Caused by: boom",
+  ]);
+  expect(plain.total).toBe(1);
+  expect(plain.lines[0]!.more).toHaveLength(3);
+});
+
+test("Go panic with goroutine dump is one record", () => {
+  const book = fold([
+    "api-1  | panic: runtime error: invalid memory address or nil pointer dereference",
+    "api-1  | ",
+    "api-1  | goroutine 1 [running]:",
+    "api-1  | main.main()",
+    "api-1  | \t/src/main.go:8 +0x1d",
+    "api-1  | net/http.(*conn).serve(0xc000120000, {0x7a, 0xc0})",
+    "api-1  | created by net/http.(*Server).Serve in goroutine 1",
+    "api-1  | 2026/12/10 12:00:01 INFO started",
+  ]);
+  expect(shape(book).map((g) => g[0])).toEqual(["error", "info"]);
+  expect(book.lines[0]!.more).toHaveLength(5);
+  // Outside a dump, a call-looking line is its own record.
+  expect(fold(["INFO x", "main.main()"]).total).toBe(2);
+});
+
+test("counts: backlog apart from new lines, since by line time", () => {
+  const book = logBook();
+  // Backlog from a day ago, then live lines appended after opening.
+  book.push("+0000", now);
+  book.push("2026-12-07 09:30:00 ERROR job failed", now);
+  book.push("2026-12-08 09:00:00 ERROR job failed", now);
+  book.push("2026-12-08 09:29:00 ERROR job failed", now + 6000);
+  book.push("2026-12-08 09:29:30 ERROR job failed", now + 7000);
+  const g = book.groups[0]!;
+  expect(g).toMatchObject({ count: 4, newCount: 2, first: Date.UTC(2026, 11, 7, 9, 30) });
+  expect(g.last).toBe(Date.UTC(2026, 11, 8, 9, 29, 30));
+  expect(countSince(g, Date.UTC(2026, 11, 8, 9, 29))).toBe(2);
+  expect(countSince(g, Date.UTC(2026, 11, 8))).toBe(3);
+  expect(book.opened).toBe(now);
+});
+
+test("hostile lines stay fast", () => {
+  const start = performance.now();
+  fold([
+    `${"a-1".repeat(3000)}  | x`,
+    `{"level":50,"msg":"${"x ".repeat(5000)}"}`,
+    `at ${"(".repeat(5000)}`,
+    `${"x(".repeat(5000)})`,
+  ]);
+  expect(performance.now() - start).toBeLessThan(200);
+});
+
+test("values never show a secret split from its name", () => {
+  const book = logBook();
+  for (const t of ["9fK2aQ7xLm3Zp8Rt4Wn6", "Hc5vB1nM0qS9dF7gJ2kL"])
+    book.push(`user ken auth Authorization: Bearer ${t} ok`, now);
+  const g = book.groups[0]!;
+  const hide = (s: string) => s.replace(/(Bearer )\S{16,}/, "$1[redacted]");
+  const v = values(g, book.lines, hide);
+  expect(v.map((x) => x.top)).toEqual([[["[redacted]", 2]]]);
 });

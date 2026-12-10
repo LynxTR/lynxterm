@@ -19,6 +19,12 @@ const placed = computed(() =>
     .sort((a, b) => a.p.key - b.p.key),
 );
 const settings = useSettings();
+const { answerProposal } = useAiShare();
+// Proposal belongs to sharing: stopping one drops the other.
+const unshare = (p: { shared?: boolean; proposal?: unknown }) => {
+  p.shared = false;
+  p.proposal = undefined;
+};
 
 const tool = (
   id: NonNullable<typeof panel.value>,
@@ -56,7 +62,11 @@ const rail = computed(() => [
           icon: "i-ph-eye-duotone",
           keys: [] as string[],
           on: !!activePane.value?.shared,
-          toggle: () => activePane.value && (activePane.value.shared = !activePane.value.shared),
+          toggle: () => {
+            const p = activePane.value;
+            if (p?.shared) unshare(p);
+            else if (p) p.shared = true;
+          },
         },
       ]
     : []),
@@ -91,6 +101,65 @@ watch(
         :class="i && 'border-l border-default'"
         :style="{ order: i }"
       >
+        <!-- AI-proposed command: shown whole, runs only on Run. Above, not over: prompt stays seen -->
+        <div
+          v-if="p.proposal && p.shared && settings.aiPropose"
+          class="mx-4 mt-3 mr-12 flex animate-enter flex-col gap-2 card p-3"
+          role="dialog"
+          aria-label="Command suggested by an AI app"
+        >
+          <div class="flex flex-wrap items-center gap-2 text-sm">
+            <UIcon name="i-ph-sparkle-duotone" class="size-4 text-primary" />
+            <span class="font-medium">AI app suggests</span>
+            <UBadge
+              v-for="r in p.proposal.risks"
+              :key="r"
+              :label="r"
+              color="warning"
+              variant="soft"
+              size="sm"
+              icon="i-ph-warning"
+            />
+          </div>
+          <code
+            class="max-h-40 overflow-y-auto rounded-md border border-default bg-sunken p-2 font-mono text-xs break-all whitespace-pre-wrap"
+            >{{ p.proposal.command }}</code
+          >
+          <p v-if="p.proposal.reason" class="text-xs text-muted">{{ p.proposal.reason }}</p>
+          <p v-if="p.proposal.blind" class="text-xs text-warning">
+            No shell integration here: check a prompt is waiting, not a program reading input.
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton
+              label="Run"
+              icon="i-ph-play"
+              size="xs"
+              :color="p.proposal.risks.length ? 'warning' : 'primary'"
+              @click="answerProposal(p, 'run')"
+            />
+            <UButton
+              label="Edit first"
+              icon="i-ph-pencil-simple"
+              size="xs"
+              variant="outline"
+              @click="answerProposal(p, 'edit')"
+            />
+            <UButton
+              label="Dismiss"
+              size="xs"
+              variant="ghost"
+              @click="answerProposal(p, 'dismiss')"
+            />
+            <UButton
+              label="Off for this host"
+              size="xs"
+              variant="link"
+              color="neutral"
+              class="ml-auto"
+              @click="answerProposal(p, 'off')"
+            />
+          </div>
+        </div>
         <SshTerminal
           :target="p.target"
           :closable="tab.panes.length > 1"
@@ -121,7 +190,7 @@ watch(
             aria-label="Stop AI apps reading this terminal"
             class="lt-read absolute top-3 z-30"
             :class="tab.panes.length > 1 ? 'right-18' : 'right-4'"
-            @click="p.shared = false"
+            @click="unshare(p)"
           />
         </UTooltip>
       </div>

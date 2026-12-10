@@ -50,6 +50,31 @@ async function renew() {
         description="Claude Code, Cursor and other apps that speak MCP can read the text of a terminal after you share it with the Share button in the terminal tools. Share a log on the Logs page the same way. They can't type into it or run anything, so they guide and you run the commands."
       />
       <template v-if="settings.aiShare">
+        <USwitch
+          v-model="settings.aiPropose"
+          label="Let AI apps suggest commands"
+          description="An app can show a command on a terminal you share, with its reason. Nothing runs until you press Run; you can edit it first or dismiss it. Risky ones (rm, stop, kill, DROP, overwriting a file) get a warning. Each suggestion and what you did with it goes to the host's activity."
+        />
+        <div
+          v-if="settings.aiPropose && settings.noProposeHosts.length"
+          class="flex flex-wrap items-center gap-1.5 text-sm text-muted"
+        >
+          Off for
+          <UBadge v-for="h in settings.noProposeHosts" :key="h" variant="outline" class="font-mono">
+            {{ h }}
+            <template #trailing>
+              <UButton
+                icon="i-ph-x"
+                size="xs"
+                variant="link"
+                color="neutral"
+                class="-my-1 -mr-1.5 p-0.5"
+                :aria-label="`Allow suggestions on ${h} again`"
+                @click="setIn('noProposeHosts', h, false)"
+              />
+            </template>
+          </UBadge>
+        </div>
         <UAlert
           v-if="failed || tokenError"
           color="error"

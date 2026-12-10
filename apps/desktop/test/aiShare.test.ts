@@ -1,5 +1,14 @@
 import { expect, test } from "vite-plus/test";
-import { GUIDES, hiddenTail, hideSecrets, screenText } from "../app/composables/aiShare";
+import {
+  clip,
+  commandProblem,
+  GUIDES,
+  hiddenTail,
+  hideSecrets,
+  rangeText,
+  risks,
+  screenText,
+} from "../app/composables/aiShare";
 import {
   lintServiceFile,
   parseServiceFile,
@@ -61,12 +70,31 @@ test("hides common tokens", () => {
 
 test("hides values given to secret-looking names and URL passwords", () => {
   expect(hideSecrets("DB_PASSWORD=hunter2 next")).toBe("DB_PASSWORD=[redacted] next");
-  expect(hideSecrets('"api_key": "abc123",')).toBe('"api_key": "[redacted]",');
+  expect(hideSecrets('"api_key": "f3a9c1e07b2d4e65",')).toBe('"api_key": "[redacted]",');
   expect(hideSecrets("--token abc")).toBe("--token abc");
-  expect(hideSecrets("GITHUB_TOKEN='x1'")).toBe("GITHUB_TOKEN='[redacted]'");
+  expect(hideSecrets("GITHUB_TOKEN='x1y2z3w4v5'")).toBe("GITHUB_TOKEN='[redacted]'");
+  expect(hideSecrets(`SESSION_TOKEN=${"q".repeat(24)}`)).toBe("SESSION_TOKEN=[redacted]");
+  expect(hideSecrets("pwd=12")).toBe("pwd=[redacted]");
+  expect(hideSecrets("Authorization: Basic dXNlcjpwYXNzd29yZA==")).toBe(
+    "Authorization: Basic [redacted]",
+  );
   expect(hideSecrets("postgres://app:s3cret@db:5432/x")).toBe(
     "postgres://app:[redacted]@db:5432/x",
   );
+});
+
+test("leaves numbers, codes and words after token-ish names alone", () => {
+  for (const text of [
+    "panel turnstile: no usable token token_len=0",
+    "token_len=1234567890",
+    'ERROR webauth: logto exchange failed err="token: 400 invalid_grant"',
+    "token: expired",
+    "access_key_count=3",
+    "password_expires_at=2026-12-10",
+    "api_key=missing",
+    "Basic authentication required",
+  ])
+    expect(hideSecrets(text)).toBe(text);
 });
 
 test("leaves prompts and ordinary text alone", () => {
@@ -109,4 +137,41 @@ test("long hostile lines stay fast", () => {
   const start = performance.now();
   for (const l of lines) hideSecrets(l);
   expect(performance.now() - start).toBeLessThan(200);
+});
+
+test("command output: rows in range, wrapped joined, long output clipped", () => {
+  const b = buffer([["$ make"], ["one  "], ["two", true], ["three"], ["$ "]]);
+  expect(rangeText(b, 1, 4)).toBe("one  two\nthree");
+  expect(rangeText(b, -5, 99)).toBe("$ make\none  two\nthree\n$");
+  const long = Array.from({ length: 100 }, (_, i) => `l${i}`).join("\n");
+  expect(clip(long, 2)).toBe("l0\nl1\n[96 lines cut]\nl98\nl99");
+  expect(clip("a\nb\nc", 1)).toBe("a\nb\nc");
+});
+
+test("proposed commands: one visible line only", () => {
+  expect(commandProblem("docker compose -p shop ps")).toBe("");
+  for (const bad of [
+    "",
+    "  ",
+    42,
+    "ls\nrm -rf /",
+    "ls\rrm -rf /",
+    "echo \u202egnp.exe",
+    "rm\u200b -rf",
+    "a\x1b[2K",
+    "x".repeat(2001),
+  ])
+    expect(commandProblem(bad)).not.toBe("");
+});
+
+test("proposed commands: risky words and overwriting redirects flagged", () => {
+  expect(risks("docker compose -p shop logs --tail 50 web")).toEqual([]);
+  expect(risks("docker compose ps 2>&1 | grep web >/dev/null")).toEqual([]);
+  expect(risks("journalctl -u nginx >> ~/n.log")).toEqual([]);
+  expect(risks("sudo rm -rf /tmp/x && docker compose down")).toEqual(["rm", "down"]);
+  expect(risks("systemctl stop nginx; kill -9 12")).toEqual(["stop", "kill"]);
+  expect(risks('psql -c "DROP TABLE users"')).toEqual(["drop"]);
+  expect(risks("docker compose logs > /root/x.log 2>&1")).toEqual(["> overwrites a file"]);
+  expect(risks("echo a>b")).toEqual(["> overwrites a file"]);
+  expect(risks("rmdir-helper --stop-words")).toEqual([]);
 });

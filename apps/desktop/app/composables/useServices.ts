@@ -31,6 +31,8 @@ interface ServiceHealth {
   summary: string;
   version: string;
   update: string;
+  /** Check's lines after the first, capped: per-container state for Docker. */
+  detail?: string;
   at: number;
 }
 
@@ -57,11 +59,12 @@ const run = (
 
 async function checkOne(h: SavedHost, s: Service): Promise<ServiceHealth> {
   const at = Date.now();
-  const result = (health: Health, summary: string, version = "", update = "") => ({
+  const result = (health: Health, summary: string, version = "", update = "", detail = "") => ({
     health,
     summary,
     version,
     update,
+    detail,
     at,
   });
   if (!reachable(h)) return result("unknown", "Open a terminal to it first");
@@ -73,7 +76,8 @@ async function checkOne(h: SavedHost, s: Service): Promise<ServiceHealth> {
     if (s.functions.check === undefined) return result("ok", "Installed", version, update);
     const c = await run(h, s.id!, "check");
     const health = (["ok", "warn", "crit"] as const)[c.code] ?? "unknown";
-    return result(health, firstLine(c.output), version, update);
+    const detail = c.output.trim().split("\n").slice(1, 41).join("\n");
+    return result(health, firstLine(c.output), version, update, detail);
   } catch (e) {
     return result("unknown", String(e));
   }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useNow } from "@vueuse/core";
-import { LEVELS, logBook, spark, tokens, type Group, type Level } from "~/composables/logBook";
+import { LEVELS, logBook, spark, values, type Group, type Level } from "~/composables/logBook";
 import type { LogSource } from "~/composables/useLogs";
 
 const { logs, save, remove } = useLogs();
@@ -11,7 +11,7 @@ const { hosts } = useHosts();
 const view = useView();
 const { filter, shown } = useFilter(
   () => logs.value,
-  (s) => `${s.path} ${hostById(s.hostId) ? hostName(hostById(s.hostId)!) : ""}`,
+  (s) => `${sourceLine(s)} ${hostById(s.hostId) ? hostName(hostById(s.hostId)!) : ""}`,
 );
 const selected = ref<string | null>(null);
 const source = computed(() => logs.value.find((s) => s.id === selected.value));
@@ -24,23 +24,57 @@ watch(
   { immediate: true },
 );
 
-const draft = reactive({ hostId: "", path: "" });
+const draft = reactive({
+  hostId: "",
+  kind: "file" as "file" | "docker" | "journal",
+  project: "",
+  path: "",
+});
 const common = ["/var/log/syslog", "/var/log/auth.log", "/var/log/nginx/access.log"];
+const NAME = /^[A-Za-z0-9][\w.@:-]*$/;
+const draftError = computed(() => {
+  const words = draft.path.trim().split(/\s+/).filter(Boolean);
+  const project = draft.kind === "docker" ? draft.project.trim() : "";
+  if (draft.kind === "file")
+    return looksLikeCommand(draft.path)
+      ? "This looks like a command. Pick Docker or Journal as the source, or type a file path."
+      : "";
+  if (![...words, project].filter(Boolean).every((w) => NAME.test(w)))
+    return "Names only: letters, digits and _ . @ : -, starting with a letter or digit.";
+  if (words.length > 1 && !project)
+    return draft.kind === "docker"
+      ? "One container, or fill in the Compose project to list services."
+      : "One unit.";
+  return "";
+});
 function newLog() {
-  Object.assign(draft, { hostId: source.value?.hostId ?? hosts.value[0]?.id ?? "", path: "" });
+  Object.assign(draft, {
+    hostId: source.value?.hostId ?? hosts.value[0]?.id ?? "",
+    kind: "file",
+    project: "",
+    path: "",
+  });
   adding.value = true;
 }
 async function add() {
-  if (!draft.path.trim()) return;
-  selected.value = await save({ hostId: draft.hostId, path: draft.path.trim() });
+  const path = draft.path.trim().replace(/\s+/g, " ");
+  const project = draft.kind === "docker" ? draft.project.trim() : "";
+  if ((!path && !project) || draftError.value) return;
+  const kind = draft.kind === "file" ? undefined : draft.kind;
+  selected.value = await save({
+    hostId: draft.hostId,
+    path,
+    ...(kind && { kind }),
+    ...(project && { project }),
+  });
   adding.value = false;
 }
 async function forget(s: LogSource) {
   const h = hostById(s.hostId);
   const ok = await askConfirm({
-    title: `Delete ${baseName(s.path)}?`,
-    description: "Removes it from your vault on every device. The file on the server stays.",
-    detail: `${h ? hostName(h) : "No host"}: ${s.path}`,
+    title: `Delete ${logTitle(s)}?`,
+    description: "Removes it from your vault on every device. Nothing on the server changes.",
+    detail: `${h ? hostName(h) : "No host"}: ${sourceLine(s)}`,
   });
   if (!ok) return;
   close();
@@ -65,6 +99,8 @@ const error = ref("");
 const live = ref<string | null>(null);
 const opened = ref(0);
 const paused = ref(false);
+/** Docker, journal: Lynxterm reruns the command when it exits. */
+const runner = reactive({ exited: false, code: 0, runs: 0 });
 let queue: [string, number][] = [];
 let tail: number | null = null;
 let run = 0;
@@ -89,17 +125,31 @@ async function open(s: LogSource) {
   opened.value = Date.now();
   queue = [];
   paused.value = false;
+  Object.assign(runner, { exited: false, code: 0, runs: 0 });
   live.value = s.id!;
   state.value = "connecting";
   version.value++;
   const decoder = new TextDecoder();
   let rest = "";
+  // Status lines from Lynxterm's loop; the source can't guess it.
+  const mark = [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const status = (line: string) => {
+    const m = line.startsWith(`\x1e${mark} `) && line.slice(mark.length + 2).split(" ");
+    if (!m) return line;
+    if (m[0] === "run") Object.assign(runner, { exited: false, runs: runner.runs + 1 });
+    if (m[0] !== "exit") return null;
+    Object.assign(runner, { exited: true, code: Number(m[1]) });
+    return `WARN lynxterm: ${sourceLine(s)} exited with code ${m[1]}, running it again`;
+  };
   const onData = new Channel<ArrayBuffer>((buf) => {
     if (mine !== run) return;
     // Empty frame: ended. Keep its unfinished last line and anything queued while paused.
     const end = !buf.byteLength;
-    const lines = (rest + decoder.decode(buf, { stream: !end })).split(/\r?\n/);
-    rest = end ? "" : lines.pop()!;
+    const split = (rest + decoder.decode(buf, { stream: !end })).split(/\r?\n/);
+    rest = end ? "" : split.pop()!;
+    const lines = split.map(status).filter((l) => l !== null);
     const at = Date.now();
     if (paused.value && !end)
       return void queue.push(...lines.map((l): [string, number] => [l, at]));
@@ -111,7 +161,14 @@ async function open(s: LogSource) {
     later();
   });
   try {
-    const id = await invoke<number>("logs_tail", { hostId: s.hostId, path: s.path, onData });
+    const id = await invoke<number>("logs_tail", {
+      hostId: s.hostId,
+      path: s.path,
+      kind: s.kind ?? "",
+      project: s.project ?? "",
+      mark,
+      onData,
+    });
     if (mine !== run) return void invoke("logs_stop", { id });
     tail = id;
     if (state.value === "connecting") state.value = "live";
@@ -130,10 +187,18 @@ function toggleShare() {
   const h = hostById(s.hostId);
   sharedLog.value = {
     id: s.id!,
-    file: s.path,
+    source: `${s.kind ?? "file"}: ${sourceLine(s)}`,
     host: h ? hostName(h) : "a host no longer saved",
     book: () => book,
-    state: () => (state.value === "live" ? (paused.value ? "paused" : "following") : state.value),
+    state: () =>
+      state.value !== "live"
+        ? state.value
+        : runner.exited
+          ? `exited with code ${runner.code}, Lynxterm runs it again with backoff up to 60 s`
+          : paused.value
+            ? "paused"
+            : "following",
+    ...(s.kind && { runs: () => runner.runs }),
   };
 }
 
@@ -218,17 +283,10 @@ const detail = computed(() => {
   const g = byId(expanded.value);
   if (!g) return null;
   const mine = book.lines.filter((e) => e.group === g);
-  const split = mine.map((e) => tokens(e.text));
-  const vars = g.tokens.flatMap((t, i) => {
-    if (!t.includes("<")) return [];
-    const seen = new Map<string, number>();
-    for (const s of split) if (s[i] !== undefined) seen.set(s[i]!, (seen.get(s[i]!) ?? 0) + 1);
-    const top = [...seen]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([v, n]) => ({ v, pct: Math.round((100 * n) / mine.length) }));
-    return [{ t, top, more: seen.size - top.length }];
-  });
+  const vars = values(g, mine).map((v) => ({
+    ...v,
+    top: v.top.map(([v, n]) => ({ v, pct: Math.round((100 * n) / mine.length) })),
+  }));
   return { g, vars, samples: mine.slice(-3).reverse(), kept: mine.length };
 });
 
@@ -346,8 +404,8 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
       <ListRow
         v-for="s in shown"
         :key="s.id"
-        :title="baseName(s.path)"
-        :subtitle="s.path"
+        :title="logTitle(s)"
+        :subtitle="sourceLine(s)"
         :selected="!adding && selected === s.id"
         @select="
           selected = s.id!;
@@ -384,17 +442,55 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
           <UFormField label="Host">
             <USelect v-model="draft.hostId" :items="hostItems" class="w-full" />
           </UFormField>
-          <UFormField label="File">
+          <UFormField label="Source">
+            <USelect
+              v-model="draft.kind"
+              :items="[
+                { label: 'File', value: 'file' },
+                { label: 'Docker', value: 'docker' },
+                { label: 'Journal', value: 'journal' },
+              ]"
+              class="w-full"
+            />
+          </UFormField>
+        </div>
+        <UFormField v-if="draft.kind === 'file'" label="File" :error="draftError || undefined">
+          <UInput
+            v-model="draft.path"
+            placeholder="/var/log/app/api.log"
+            required
+            autofocus
+            class="w-full font-mono"
+          />
+        </UFormField>
+        <div v-else-if="draft.kind === 'docker'" class="grid grid-cols-2 gap-4">
+          <UFormField label="Compose project" hint="Optional">
+            <UInput v-model="draft.project" placeholder="shop" class="w-full font-mono" />
+          </UFormField>
+          <UFormField
+            :label="draft.project.trim() ? 'Services' : 'Container'"
+            :hint="draft.project.trim() ? 'Empty for all' : undefined"
+            :error="draftError || undefined"
+          >
             <UInput
               v-model="draft.path"
-              placeholder="/var/log/app/api.log"
-              required
+              :placeholder="draft.project.trim() ? 'api web nginx' : 'web-1'"
+              :required="!draft.project.trim()"
               autofocus
               class="w-full font-mono"
             />
           </UFormField>
         </div>
-        <div class="flex flex-wrap items-center gap-1.5">
+        <UFormField v-else label="systemd unit" :error="draftError || undefined">
+          <UInput
+            v-model="draft.path"
+            placeholder="nginx.service"
+            required
+            autofocus
+            class="w-full font-mono"
+          />
+        </UFormField>
+        <div v-if="draft.kind === 'file'" class="flex flex-wrap items-center gap-1.5">
           <span class="mr-1 text-xs text-dimmed">Common</span>
           <UButton
             v-for="p in common"
@@ -407,14 +503,20 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
           />
         </div>
         <div class="flex items-center gap-3">
-          <span class="text-xs text-dimmed">Reads with tail; nothing on the server changes.</span>
+          <span class="text-xs text-dimmed">{{
+            draft.kind === "file"
+              ? "Reads with tail; nothing on the server changes."
+              : draft.kind === "docker"
+                ? "Reads with docker logs, follows recreated containers. SSH user needs Docker access."
+                : "Reads with journalctl; nothing on the server changes."
+          }}</span>
           <UButton label="Cancel" variant="ghost" class="ml-auto" @click="adding = false" />
           <UButton
             color="primary"
             type="submit"
             label="Open"
             icon="i-ph-play-duotone"
-            :disabled="!draft.hostId"
+            :disabled="!draft.hostId || !!draftError"
           />
         </div>
       </form>
@@ -422,10 +524,16 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
 
     <main v-else-if="source" ref="pane" class="pane gap-3">
       <div class="flex flex-wrap items-center gap-3">
-        <h2 class="t-heading">{{ baseName(source.path) }}</h2>
+        <h2 class="t-heading">{{ logTitle(source) }}</h2>
         <HostChip :host="hostById(source.hostId)" />
         <UBadge
-          v-if="state === 'live'"
+          v-if="state === 'live' && runner.exited"
+          color="warning"
+          variant="soft"
+          :label="`exited ${runner.code}, retrying`"
+        />
+        <UBadge
+          v-else-if="state === 'live'"
           :color="paused ? 'neutral' : 'success'"
           :variant="paused ? 'outline' : 'soft'"
           :label="paused ? 'paused' : 'following'"
@@ -497,8 +605,8 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
           <UButton label="Delete" size="sm" variant="ghost" @click="forget(source)" />
         </div>
       </div>
-      <CopyText :text="source.path" what="Path" class="-mt-2 self-start t-sub">{{
-        source.path
+      <CopyText :text="sourceLine(source)" what="Source" class="-mt-2 self-start t-sub">{{
+        sourceLine(source)
       }}</CopyText>
 
       <UAlert
@@ -701,6 +809,12 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
               <span
                 >Level <b :class="levelOf(g.level).text">{{ levelOf(g.level).label }}</b></span
               >
+              <span v-if="g.sources.size"
+                >From
+                <b class="font-mono text-default">{{
+                  [...g.sources].map(([s, n]) => `${s} ${fmt(n)}`).join(", ")
+                }}</b></span
+              >
             </div>
             <div v-if="detail.vars.length" class="flex flex-col gap-1.5">
               <div
@@ -803,6 +917,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
             e.level
           }}</span>
           <span class="min-w-0 flex-1">
+            <span v-if="e.source" class="mr-2 text-dimmed">{{ e.source }}</span>
             <span class="break-all">{{ e.text }}</span>
             <UBadge
               v-if="repeat > 1"
