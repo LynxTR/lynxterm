@@ -37,7 +37,7 @@ type SharedLog = {
   host: string;
   book: () => ReturnType<typeof logBook>;
   state: () => string;
-  /** Docker, journal: times Lynxterm started the command, reruns included. */
+  /** Docker, swarm, journal: times Lynxterm started the command, reruns included. */
   runs?: () => number;
 };
 const sharedLog = shallowRef<SharedLog | null>(null);

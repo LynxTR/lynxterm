@@ -21,8 +21,10 @@ export interface Group {
   newCount: number;
   /** Token kept literal (HTTP status), -1 none: 200 and 404 never merge. */
   lit: number;
-  /** Lines per compose service, `web-1`. */
+  /** Lines per source: compose `web-1`, swarm `shop_api.1@node1`. */
   sources: Map<string, number>;
+  /** Lines per service, replicas summed: `web`, `shop_api`. */
+  services: Map<string, number>;
 }
 
 export interface Entry {
@@ -35,7 +37,7 @@ export interface Entry {
   /** Folded continuation lines (stack trace). */
   more: string[];
   group: Group;
-  /** Compose service, `web-1`; "" for plain logs. */
+  /** Compose `web-1`, swarm `shop_api.1@node1`; "" for plain logs. */
   source: string;
   lit: number;
 }
@@ -50,6 +52,8 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 // Bounded quantifiers: lines are untrusted, one backtracking regex freezes the window.
 /** `docker compose logs`: `web-1  | `, `app_web_1 | `. */
 const PREFIX = /^([\w.-]{0,64}?[-_]\d{1,4})\s{1,40}\| ?/;
+/** `docker service logs --no-task-ids`, after the stamp: `web.1@node1    | `, global `web.<25-char node id>@`. */
+const TASK = /^([\w.-]{1,64}\.(?:\d{1,4}|[a-z0-9]{25})) {0,8}@([\w.-]{1,64})\s{1,40}\| ?/;
 /** `docker logs --timestamps`: one space after, line's own indent kept. */
 const DOCKER_STAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z) /;
 /** Rest of the record above: stack frames, causes, braces, Go goroutine dumps. */
@@ -102,13 +106,18 @@ export function toEpoch(stamp: string, zone: number, now: number) {
   return Number.isNaN(at) || at > now + 60_000 ? now : at;
 }
 
-/** Compose prefix and docker stamp off, whitespace kept: continuation lines keep indent. */
+/** Source's service, slot and node off: `shop_api.1@node1`, `web-1`, `app_web_1`. */
+export const service = (source: string) => source.replace(/(?:\.\w+)?@.*$|[-_]\d+$/, "");
+
+/** Compose prefix, docker stamp, swarm task off, whitespace kept: continuation lines keep indent. */
 function split(line: string) {
   const pre = line.match(PREFIX);
   let body = pre ? line.slice(pre[0].length) : line;
   const docker = body.match(DOCKER_STAMP);
   if (docker) body = body.slice(docker[0].length);
-  return { source: pre?.[1] ?? "", stamp: docker?.[1], body };
+  const task = !pre && docker ? body.match(TASK) : null;
+  if (task) body = body.slice(task[0].length);
+  return { source: pre?.[1] ?? (task ? `${task[1]}@${task[2]}` : ""), stamp: docker?.[1], body };
 }
 
 /** fatal, panic, crit, emerg, alert, err(or), zap's dpanic: error. */
@@ -277,6 +286,7 @@ export function logBook(similarity = 0.7) {
         newCount: 0,
         lit: groups.length >= MAX_GROUPS ? -1 : lit,
         sources: new Map(),
+        services: new Map(),
       };
       groups.push(g);
       keys.set(`${level} ${g.tokens.join(" ")}`, g);
@@ -289,6 +299,9 @@ export function logBook(similarity = 0.7) {
     if (source) {
       const s = g.sources.size < MAX_SOURCES || g.sources.has(source) ? source : "other";
       g.sources.set(s, (g.sources.get(s) ?? 0) + 1);
+      const v = service(source);
+      const k = g.services.size < MAX_SOURCES || g.services.has(v) ? v : "other";
+      g.services.set(k, (g.services.get(k) ?? 0) + 1);
     }
     g.first = Math.min(g.first, at);
     g.last = Math.max(g.last, at);

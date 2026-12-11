@@ -316,6 +316,7 @@ export default defineNuxtPlugin(() => {
       { id: "l1", hostId: "h1", path: "/var/log/app/api.log" },
       { id: "l2", hostId: "h2", path: "/var/log/nginx/error.log" },
       { id: "l3", hostId: "h1", path: "api web nginx", kind: "docker", project: "shop" },
+      { id: "l4", hostId: "h1", path: "", kind: "swarm", project: "shop" },
     ],
     log_save: ({ log }: { log: Item }) => upsert("logs_list", log, "l"),
     // Backlog over the last 25 minutes, then a few lines a second; errors start after 20 s.
@@ -350,13 +351,19 @@ export default defineNuxtPlugin(() => {
                       : r < 99 || at - started < 20_000
                         ? `ERROR payment webhook failed: invalid signature for event ${crypto.randomUUID()}`
                         : "ERROR Unhandled rejection: connect ECONNREFUSED 10.0.5.2:5432\n    at TCPConnectWrap.afterConnect (node:net:1607:16)\n    at Pool.connect (/srv/api/node_modules/pg-pool/index.js:45:11)\n    at OrdersRepo.list (/srv/api/src/orders/repo.ts:22:18)";
-        return `${new Date(at).toISOString()} ${msg}\n`;
+        if (kind !== "swarm") return `${new Date(at).toISOString()} ${msg}\n`;
+        const task = pick(["shop_web.1@node1", "shop_web.2@node2", "shop_api.1@node3"]);
+        return msg
+          .split("\n")
+          .map((m) => `${new Date(at).toISOString()} ${task}    | ${m}\n`)
+          .join("");
       };
       const send = (text: string) =>
         onData.onmessage(new TextEncoder().encode(text).buffer as ArrayBuffer);
       const backlog = Array.from({ length: 400 }, (_, i) => line(started - (400 - i) * 3750));
       setTimeout(() => send(`+0000\n${backlog.join("")}`), 300);
       // Docker: container recreated at 8 s, back at 10 s.
+      if (kind === "swarm") send(`\x1e${mark} run\n`);
       if (kind === "docker") {
         send(`\x1e${mark} run\n`);
         setTimeout(() => send(`\x1e${mark} exit 137\n`), 8000);

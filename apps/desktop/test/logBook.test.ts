@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import {
+  service,
   countSince,
   logBook,
   mask,
@@ -174,6 +175,47 @@ test("status stays literal, same pattern across containers, values kept", () => 
   ]);
   const mine = book.lines.filter((e) => e.group === g);
   expect(values(g, mine)).toEqual([{ t: "<path>", top: [["/manifest.json", 3]], more: 0 }]);
+});
+
+test("swarm: stamp first, then task and node", () => {
+  expect(
+    parseLine('2026-12-08T09:00:00.5Z shop_web.1@node1    | {"level":50,"msg":"x"}', 0, now),
+  ).toMatchObject({
+    at: Date.UTC(2026, 11, 8, 9, 0, 0, 500),
+    level: "error",
+    source: "shop_web.1@node1",
+  });
+  expect(
+    parseLine("2026-12-08T09:00:00Z shop_agent.x7k2m9q4w1e8r5t3y6u0i2o4p@node-2.lan | ok", 0, now),
+  ).toMatchObject({ text: "ok", source: "shop_agent.x7k2m9q4w1e8r5t3y6u0i2o4p@node-2.lan" });
+  // Plain docker logs line that looks like one: body kept.
+  expect(parseLine("2026-12-08T09:00:00Z john.doe@example.com | login ok", 0, now)).toMatchObject({
+    source: "",
+  });
+  const book = fold([
+    '2026-12-08T09:00:00Z shop_web.1@node1    | {"level":50,"msg":"render failed"}',
+    "2026-12-08T09:00:00Z shop_web.2@node2    | GET / ok",
+    "2026-12-08T09:00:00Z shop_web.1@node1    |     at fn (file:///app/x.js:1:2)",
+  ]);
+  expect(book.total).toBe(2);
+  expect(book.lines[0]!.more).toHaveLength(1);
+});
+
+test("service: replicas summed, slot and node off", () => {
+  expect(service("shop_web.1@node1")).toBe("shop_web");
+  expect(service("shop_agent.x7k2m9q4w1e8r5t3y6u0i2o4p@node-2.lan")).toBe("shop_agent");
+  expect(service("web-1")).toBe("web");
+  expect(service("app_web_1")).toBe("app_web");
+  expect(service("web-2-1")).toBe("web-2");
+  const g = fold([
+    "2026-12-08T09:00:00Z shop_web.1@node1    | GET / ok",
+    "2026-12-08T09:00:00Z shop_web.2@node2    | GET / ok",
+    "2026-12-08T09:00:00Z shop_db.1@node1    | GET / ok",
+  ]).groups[0]!;
+  expect([...g.services]).toEqual([
+    ["shop_web", 2],
+    ["shop_db", 1],
+  ]);
 });
 
 test("stack traces fold into one record, per container", () => {

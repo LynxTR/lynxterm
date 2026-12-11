@@ -349,7 +349,7 @@ fn tools() -> Value {
                 "name": "read_log",
                 "title": "Read the shared log",
                 "description": "The log the user shared from Lynxterm's Logs page (a file, \
-        Docker containers or a systemd unit), as Lynxterm folds it: patterns of repeated and similar \
+        Docker containers, Swarm services or a systemd unit), as Lynxterm folds it: patterns of repeated and similar \
         lines, most frequent first, and the most recent lines. <*>, <num>, <ip>, <path>, <uuid>, <hex> \
         mark parts that vary; values lists the most common ones. JSON lines are read by their fields \
         (level, msg, method, url, status, err). Times are UTC, from the line itself when it has one. \

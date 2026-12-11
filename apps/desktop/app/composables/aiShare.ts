@@ -176,6 +176,7 @@ ${SERVICE_FUNCTIONS.map((f) => `- ${f.name}: ${f.hint}. Example:\n${f.example.re
 Sources:
 - File: a path (~/ works), never a command. Lynxterm runs tail -n 1000 -F on it.
 - Docker: a Compose project and its services (empty for all), or one container name without a project. Lynxterm runs docker compose logs -f (or docker logs -f) with timestamps, and runs it again when it exits, so it keeps following containers a deploy recreates. Works with any log driver docker logs can read, local included: no file or nohup needed. The SSH user needs Docker access (docker group, or root).
+- Swarm: a stack and its services, short or full name like api or shop_api (empty for all), or service names without a stack, like shop_api. Lynxterm runs docker service logs -f with timestamps, one per service, so every replica on every node shows, and runs it again when it exits. The host must be a Swarm manager node (elsewhere Lynxterm shows an error line saying so), and the SSH user needs Docker access.
 - Journal: a systemd unit, like nginx.service. Lynxterm runs journalctl -f -u.
 
 - The SSH user must be able to read the source. On Debian and Ubuntu, /var/log/syslog and /var/log/auth.log need the adm group: sudo usermod -aG adm "$USER", then reconnect.

@@ -21,9 +21,10 @@ pub struct LogSource {
     #[serde(default)]
     id: String,
     host_id: String,
-    /// File path; docker: container, or services when project set (none: all); journal: unit.
+    /// File path; docker: container, or services when project set (none: all); journal: unit;
+    /// swarm: services, short names when project (stack) set (none: all).
     path: String,
-    /// "" file, "docker", "journal".
+    /// "" file, "docker", "journal", "swarm".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     kind: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -62,6 +63,42 @@ fn name(s: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Not a container, service or unit name: {s}"))
 }
 
+/// On a host that isn't a Swarm manager: one clear line, exit 1, loop retries with backoff.
+const NOT_MANAGER: &str = "ERROR lynxterm: this host is not a Docker Swarm manager. docker service \
+    logs works only on a manager node: open this log on one (docker node ls there lists them).";
+
+/// `docker service logs`, manager only. Services short (`api`) or full (`shop_api`) with a
+/// stack. Stack without services: listed each run, new services join. Several: one per
+/// service, `wait` (exit code 0).
+fn swarm(path: &str, stack: &str) -> Result<String, String> {
+    const RUN: &str = "docker service logs -f --timestamps --no-task-ids $S";
+    let full = |s: &str| match stack {
+        "" => s.to_string(),
+        _ if s.starts_with(&format!("{stack}_")) => s.to_string(),
+        _ => format!("{stack}_{s}"),
+    };
+    let services: Vec<_> = path
+        .split_whitespace()
+        .map(|s| name(&full(s)))
+        .collect::<Result<_, _>>()?;
+    let run = match (stack, services.as_slice()) {
+        ("", []) => return Err("Pick a stack or a service".into()),
+        (_, [one]) => format!("{RUN} {one}"),
+        (_, []) => format!(
+            "for s in $(docker stack services --format '{{{{.Name}}}}' {}); do {RUN} \"$s\" & done; wait",
+            name(stack)?
+        ),
+        _ => format!(
+            "for s in {}; do {RUN} \"$s\" & done; wait",
+            services.join(" ")
+        ),
+    };
+    Ok(format!(
+        "if [ \"$(docker info --format '{{{{.Swarm.ControlAvailable}}}}' 2>/dev/null)\" = false ]; \
+         then echo '{NOT_MANAGER}'; false; else {run}; fi"
+    ))
+}
+
 /// First line: server's UTC offset (`+0100`), so zone-less stamps place right. No pty: `read`
 /// waits on stdin, EOF from stop or dropped link ends it, quiet source or not. `read` and kill
 /// share last line: bash reads its script byte by byte, so a separate `read` would swallow it.
@@ -89,6 +126,7 @@ fn script(kind: &str, path: &str, project: &str, mark: &str) -> Result<String, S
             let run = format!("docker logs -f --timestamps $S {}", name(path.trim())?);
             (run, "--tail 1000", "--since ")
         }
+        "swarm" => (swarm(path, project)?, "--tail 1000", "--since "),
         "journal" => {
             let run = format!("journalctl -f -o short-iso $S -u {}", name(path.trim())?);
             (run, "-n 1000", "--since @")
@@ -274,6 +312,30 @@ mod tests {
             assert!(script("journal", bad, "", MARK).is_err(), "{bad}");
         }
         assert!(script("docker", "web", "--all", MARK).is_err());
+        let swarm = "docker service logs -f --timestamps --no-task-ids $S";
+        let one = format!("{swarm} 'shop_web'; fi 2>&1");
+        for (path, stack) in [("web", "shop"), ("shop_web", "shop"), ("shop_web", "")] {
+            let s = script("swarm", path, stack, MARK).unwrap();
+            assert!(s.contains(&one), "{path} {stack}: {s}");
+            assert!(s.contains("if [ \"$(docker info --format '{{.Swarm.ControlAvailable}}' 2>/dev/null)\" = false ]; then echo 'ERROR lynxterm: this host is not a Docker Swarm manager."), "{s}");
+        }
+        assert!(
+            script("swarm", "api shop_web", "shop", MARK)
+                .unwrap()
+                .contains(&format!(
+                    "else for s in 'shop_api' 'shop_web'; do {swarm} \"$s\" & done; wait; fi 2>&1"
+                ))
+        );
+        assert!(
+            script("swarm", "", "shop", MARK)
+                .unwrap()
+                .contains("for s in $(docker stack services --format '{{.Name}}' 'shop'); do")
+        );
+        assert!(script("swarm", "", "", MARK).is_err());
+        for bad in ["-f", "a;b", "$(id)", "a'b"] {
+            assert!(script("swarm", bad, "", MARK).is_err(), "{bad}");
+            assert!(script("swarm", "", bad, MARK).is_err(), "{bad}");
+        }
         assert!(script("docker", "web", "", "short").is_err());
         assert!(script("docker", "web", "", "0123456789abcdeg").is_err());
         assert!(script("exec", "web", "", MARK).is_err());

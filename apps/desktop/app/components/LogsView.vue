@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useNow } from "@vueuse/core";
-import { LEVELS, logBook, spark, values, type Group, type Level } from "~/composables/logBook";
+import {
+  LEVELS,
+  logBook,
+  service,
+  spark,
+  values,
+  type Group,
+  type Level,
+} from "~/composables/logBook";
 import type { LogSource } from "~/composables/useLogs";
 
 const { logs, save, remove } = useLogs();
@@ -26,22 +34,23 @@ watch(
 
 const draft = reactive({
   hostId: "",
-  kind: "file" as "file" | "docker" | "journal",
+  kind: "file" as "file" | "docker" | "swarm" | "journal",
   project: "",
   path: "",
 });
 const common = ["/var/log/syslog", "/var/log/auth.log", "/var/log/nginx/access.log"];
 const NAME = /^[A-Za-z0-9][\w.@:-]*$/;
+const draftProject = () => (["docker", "swarm"].includes(draft.kind) ? draft.project.trim() : "");
 const draftError = computed(() => {
   const words = draft.path.trim().split(/\s+/).filter(Boolean);
-  const project = draft.kind === "docker" ? draft.project.trim() : "";
+  const project = draftProject();
   if (draft.kind === "file")
     return looksLikeCommand(draft.path)
-      ? "This looks like a command. Pick Docker or Journal as the source, or type a file path."
+      ? "This looks like a command. Pick Docker, Swarm or Journal as the source, or type a file path."
       : "";
   if (![...words, project].filter(Boolean).every((w) => NAME.test(w)))
     return "Names only: letters, digits and _ . @ : -, starting with a letter or digit.";
-  if (words.length > 1 && !project)
+  if (words.length > 1 && !project && draft.kind !== "swarm")
     return draft.kind === "docker"
       ? "One container, or fill in the Compose project to list services."
       : "One unit.";
@@ -58,7 +67,7 @@ function newLog() {
 }
 async function add() {
   const path = draft.path.trim().replace(/\s+/g, " ");
-  const project = draft.kind === "docker" ? draft.project.trim() : "";
+  const project = draftProject();
   if ((!path && !project) || draftError.value) return;
   const kind = draft.kind === "file" ? undefined : draft.kind;
   selected.value = await save({
@@ -99,7 +108,7 @@ const error = ref("");
 const live = ref<string | null>(null);
 const opened = ref(0);
 const paused = ref(false);
-/** Docker, journal: Lynxterm reruns the command when it exits. */
+/** Docker, swarm, journal: Lynxterm reruns the command when it exits. */
 const runner = reactive({ exited: false, code: 0, runs: 0 });
 let queue: [string, number][] = [];
 let tail: number | null = null;
@@ -240,8 +249,10 @@ const expanded = ref<number | null>(null);
 const hidden = ref<number[]>([]);
 const only = ref<number | null>(null);
 const traceOpen = ref(false);
+/** Service filter, `shop_api`; null all. Compose, swarm. */
+const svc = ref<string | null>(null);
 function reset() {
-  expanded.value = only.value = null;
+  expanded.value = only.value = svc.value = null;
   hidden.value = [];
 }
 
@@ -256,19 +267,43 @@ const total = computed(() => {
 });
 const byId = (id: number | null) => groups.value.find((g) => g.id === id);
 const template = (g: Group) => g.tokens.join(" ");
+/** Group's lines, service filter applied. Sparkline, last seen stay whole group. */
+const countOf = (g: Group) => (svc.value === null ? g.count : (g.services.get(svc.value) ?? 0));
 const levelCount = (l: Level) =>
-  groups.value.reduce((n, g) => n + (g.level === l ? g.count : 0), 0);
+  groups.value.reduce((n, g) => n + (g.level === l ? countOf(g) : 0), 0);
+/** Busiest first; row shows from two. */
+const services = computed(() => {
+  const m = new Map<string, { n: number; errors: number }>();
+  for (const g of groups.value)
+    for (const [s, n] of g.services) {
+      const c = m.get(s) ?? { n: 0, errors: 0 };
+      c.n += n;
+      if (g.level === "error") c.errors += n;
+      m.set(s, c);
+    }
+  return [...m].sort((a, b) => b[1].n - a[1].n);
+});
+/** Swarm: stack prefix off, `shop_api` shows `api`. */
+const serviceLabel = (s: string) => {
+  const p = source.value?.kind === "swarm" && source.value.project && `${source.value.project}_`;
+  return p && s.startsWith(p) ? s.slice(p.length) : s;
+};
+const shownTotal = computed(() =>
+  svc.value === null ? total.value : (services.value.find(([s]) => s === svc.value)?.[1].n ?? 0),
+);
+const patternCount = computed(() => groups.value.filter((g) => countOf(g) > 0).length);
 const rows = computed(() => {
   const q = search.value.trim().toLowerCase();
   const list = groups.value.filter(
     (g) =>
       on.value.includes(g.level) &&
+      countOf(g) > 0 &&
       !hidden.value.includes(g.id) &&
       (!q || template(g).toLowerCase().includes(q)),
   );
   const by = {
-    most: (a: Group, b: Group) => b.count - a.count,
-    rare: (a: Group, b: Group) => a.count - b.count,
+    most: (a: Group, b: Group) => countOf(b) - countOf(a),
+    rare: (a: Group, b: Group) => countOf(a) - countOf(b),
     new: (a: Group, b: Group) => b.first - a.first,
   }[sort.value];
   // ponytail: top 300 drawn, virtual list if people need the long tail.
@@ -282,7 +317,9 @@ const detail = computed(() => {
   void version.value;
   const g = byId(expanded.value);
   if (!g) return null;
-  const mine = book.lines.filter((e) => e.group === g);
+  const mine = book.lines.filter(
+    (e) => e.group === g && (svc.value === null || service(e.source) === svc.value),
+  );
   const vars = values(g, mine).map((v) => ({
     ...v,
     top: v.top.map(([v, n]) => ({ v, pct: Math.round((100 * n) / mine.length) })),
@@ -296,6 +333,7 @@ const shownLines = computed(() => {
   const out: { e: (typeof book.lines)[number]; repeat: number }[] = [];
   for (const e of book.lines) {
     if (!on.value.includes(e.level) || hidden.value.includes(e.group.id)) continue;
+    if (svc.value !== null && service(e.source) !== svc.value) continue;
     if (
       (only.value !== null && e.group.id !== only.value) ||
       (q && !e.raw.toLowerCase().includes(q))
@@ -363,7 +401,7 @@ const cols =
   "grid-cols-[minmax(0,1fr)_64px_44px] @2xl:grid-cols-[minmax(0,1fr)_96px_72px_48px_52px]";
 const fmt = (n: number) => n.toLocaleString("en-US");
 const share = (n: number) => {
-  const pct = (100 * n) / Math.max(1, book.total);
+  const pct = (100 * n) / Math.max(1, shownTotal.value);
   return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
 };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -448,6 +486,7 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
               :items="[
                 { label: 'File', value: 'file' },
                 { label: 'Docker', value: 'docker' },
+                { label: 'Swarm', value: 'swarm' },
                 { label: 'Journal', value: 'journal' },
               ]"
               class="w-full"
@@ -481,6 +520,24 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
             />
           </UFormField>
         </div>
+        <div v-else-if="draft.kind === 'swarm'" class="grid grid-cols-2 gap-4">
+          <UFormField label="Stack" hint="Optional">
+            <UInput v-model="draft.project" placeholder="shop" class="w-full font-mono" />
+          </UFormField>
+          <UFormField
+            label="Services"
+            :hint="draft.project.trim() ? 'Empty for all' : undefined"
+            :error="draftError || undefined"
+          >
+            <UInput
+              v-model="draft.path"
+              :placeholder="draft.project.trim() ? 'api web' : 'shop_api shop_web'"
+              :required="!draft.project.trim()"
+              autofocus
+              class="w-full font-mono"
+            />
+          </UFormField>
+        </div>
         <UFormField v-else label="systemd unit" :error="draftError || undefined">
           <UInput
             v-model="draft.path"
@@ -508,7 +565,9 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
               ? "Reads with tail; nothing on the server changes."
               : draft.kind === "docker"
                 ? "Reads with docker logs, follows recreated containers. SSH user needs Docker access."
-                : "Reads with journalctl; nothing on the server changes."
+                : draft.kind === "swarm"
+                  ? "Reads with docker service logs, every replica on every node. Host must be a manager node."
+                  : "Reads with journalctl; nothing on the server changes."
           }}</span>
           <UButton label="Cancel" variant="ghost" class="ml-auto" @click="adding = false" />
           <UButton
@@ -658,13 +717,47 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
         />
       </div>
 
+      <div
+        v-if="services.length > 1"
+        class="flex flex-wrap items-center gap-1.5"
+        role="group"
+        aria-label="Filter by service"
+      >
+        <UButton
+          size="xs"
+          color="neutral"
+          :variant="svc === null ? 'soft' : 'ghost'"
+          :aria-pressed="svc === null"
+          @click="svc = null"
+        >
+          All
+          <span class="font-mono text-[11px] text-dimmed tabular-nums">{{ fmt(total) }}</span>
+        </UButton>
+        <UButton
+          v-for="[s, c] in services"
+          :key="s"
+          size="xs"
+          color="neutral"
+          :variant="svc === s ? 'soft' : 'ghost'"
+          :aria-pressed="svc === s"
+          class="font-mono"
+          @click="svc = svc === s ? null : s"
+        >
+          {{ serviceLabel(s) }}
+          <span class="text-[11px] text-dimmed tabular-nums">{{ fmt(c.n) }}</span>
+          <span v-if="c.errors" class="text-[11px] text-error tabular-nums"
+            >{{ fmt(c.errors) }} err</span
+          >
+        </UButton>
+      </div>
+
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
         <span
-          ><b class="font-mono text-default">{{ fmt(total) }}</b> lines since
+          ><b class="font-mono text-default">{{ fmt(shownTotal) }}</b> lines since
           {{ clock(opened) }}</span
         >
         <span
-          ><b class="font-mono text-default">{{ fmt(groups.length) }}</b> patterns</span
+          ><b class="font-mono text-default">{{ fmt(patternCount) }}</b> patterns</span
         >
         <span v-if="hidden.length" class="flex flex-wrap items-center gap-1.5">
           <UIcon name="i-ph-eye-slash" class="size-3.5 text-dimmed" />
@@ -783,10 +876,10 @@ watch(logs, (l) => live.value && !l.some((s) => s.id === live.value) && close())
               </g>
             </svg>
             <span class="text-right font-mono text-xs font-semibold tabular-nums">{{
-              fmt(g.count)
+              fmt(countOf(g))
             }}</span>
             <span class="hidden text-right font-mono text-xs text-muted tabular-nums @2xl:block">{{
-              share(g.count)
+              share(countOf(g))
             }}</span>
             <span
               class="text-right font-mono text-xs tabular-nums"
