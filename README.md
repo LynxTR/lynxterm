@@ -13,12 +13,12 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 - Databases through the same SSH connection: PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite and ClickHouse. Browse tables, run SQL, see how tables point at each other. Read-only until you turn writes on
 - SFTP with download and upload progress, and copying files straight from one server to another
 - Live server monitoring (CPU, memory, disk, load, network) with alert rules
-- Logs: tail any file on a server live, with repeated and similar lines folded into patterns you can expand, search, filter by level or hide
+- Logs: follow a file, Docker containers, Swarm services or a systemd unit live, with repeated and similar lines folded into patterns you can expand, search, filter by level or hide
 - Hosts, groups, keys, known hosts and command history, all in one encrypted vault. Show or copy any private key once the vault is open
 - Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers
 - Services: see what's installed on each server, install Node, Bun, Deno, Rust, Go or PHP with one click, or write your own install and health-check scripts
-- AI apps like Claude Code can read terminals, logs and query results you share, read only, to guide you
+- AI apps like Claude Code can read terminals, logs and query results you share, and suggest commands that only run when you press Run
 - Sync between your devices through your own Worker, on Cloudflare's free plan
 - macOS, Windows and Linux
 
@@ -46,24 +46,50 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 - Pick a second open session under the file list and drag files between the two hosts. The copy streams through your computer, so the servers never need to reach each other. Files dropped from your desktop upload to whichever list you drop them on.
 - Uploads and copies never overwrite a file that's already there.
 
+## Databases
+
+![A query and its rows in a database tab](docs/screenshots/database.webp)
+
+Save a database, pick the host that can reach it, and it opens in its own tab. The connection goes through that host's SSH login, so the database can keep listening on `127.0.0.1` only. A database your computer can reach by itself needs no host.
+
+- Works with PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite and ClickHouse. SQLite needs `sqlite3` 3.31 or newer next to the file. On Windows, that means files on a server, not local ones.
+- Click a table to see its rows, or write SQL and press Ctrl+Enter (Cmd+Enter on macOS). A result stops at 1000 rows. Click a cell to copy it, double-click a row to see all of it, or copy everything as CSV or JSON.
+- The map shows which tables point at the one you picked and where it points itself. Columns lists types, keys and indexes.
+- A connection is read-only until you turn that off. This guards against slips; for a hard guarantee, use a database user without write rights. With writes on, `drop`, `truncate`, and `update` or `delete` without a `where` ask first.
+- With TLS on, the certificate is checked. If your computer can't verify it, you see its fingerprint and decide, and you're asked again if it ever changes.
+- Passwords and query history stay in your vault.
+
+![A table and the tables around it](docs/screenshots/map.webp)
+
+## Logs
+
+![A log folded into patterns](docs/screenshots/logs.webp)
+
+- Follow a file, a container or a whole Compose project, Swarm services, or a systemd unit.
+- Lines that differ only in numbers, ids or addresses fold into one pattern with a count. Expand it to see the lines, or hide it.
+- Filter by level, service or text. JSON lines are read by their fields, so their level and time count too.
+- When a container is recreated, Lynxterm picks up where it left off.
+
 ## Services
 
 A service is a small `sh` file with named functions: `detect`, `install`, `check`, `logs`, `fix`, `upgrade`, `uninstall`. Lynxterm runs them over your SSH login, so nothing stays running on the server. `detect` and `check` run in the background when you open a host; anything that needs `sudo` or shows output runs in its own terminal tab.
 
 ![Services editor](docs/screenshots/services.webp)
 
-- Six built-ins ship with the app and install into the user's home with no sudo: Node.js LTS, Bun, Deno, Rust and Go use the official installers; PHP uses `apt` or `dnf`.
+- Eight built-ins ship with the app. Node.js LTS, Bun, Deno, Rust and Go install into the user's home with no sudo; PHP uses `apt` or `dnf`. Docker shows containers, their health and restarts. SSH key-only sign-in turns password sign-in off once your key works.
 - Your own services live in the vault and sync. The editor locks the function lines, checks syntax with your local `sh`, and warns about bash-only syntax that breaks on Debian's `dash`.
 - A failing `check` can offer a fix button, run on connect, or run on a schedule while the app is open. Exit codes say what happened: 0 ok, 1 warning, 2 critical.
 
 ## AI apps
 
-Turn on Settings -> AI apps, then press Share in a terminal's tools or on an open log. Claude Code, Cursor and other apps that speak MCP can then read that terminal's text, its host's service results (versions, updates, health checks) and the log's folded patterns, and guide you while you run the commands yourself. They can't type into anything. When they suggest a new service, log or snippet, they follow Lynxterm's rules for it, so you can paste it in.
+Turn on Settings -> AI apps, then press Share in a terminal's tools, on an open log or in a database tab. Claude Code, Cursor and other apps that speak MCP can then read that terminal's text, its host's service results (versions, updates, health checks), the log's folded patterns, or the query in the editor and its result, and guide you while you run the commands yourself. They can't type into anything. When they suggest a new service, log or snippet, they follow Lynxterm's rules for it, so you can paste it in.
 
 - The server listens on `127.0.0.1:7428` only and needs a token, shown in Settings with a ready `claude mcp add` line.
 - Private keys, common API tokens and your saved passwords show as `[redacted]`. Anything else on screen goes to the AI app as is.
 - A shared terminal includes what's already on screen and in its scrollback. Host names and log paths are sent; vault passwords, notes and keys never are.
-- Sharing ends when you close the terminal, open another log, lock the vault or quit.
+- Suggestions are a separate switch. With it on, an app can show a command on a terminal you share, with its reason. Nothing runs until you press Run, and you can edit it first or dismiss it. Risky commands get a warning.
+- A shared database tab sends the SQL, up to 500 rows of the result, the engine and the database's name, never its password.
+- Sharing ends when you close the terminal or database tab, open another log, lock the vault or quit.
 
 ## Download
 

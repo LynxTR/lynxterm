@@ -26,7 +26,7 @@ const mockDatabases = [
   mockDatabase("d2", "clickhouse", { name: "events", database: "analytics", hostId: "h2" }),
   mockDatabase("d3", "mysql", { name: "shop-legacy", database: "shop", hostId: "h1" }),
   mockDatabase("d4", "postgres", { name: "local", hostId: "", database: "dev", writes: true }),
-  mockDatabase("d5", "sqlite", { database: "~/app/nas.db", hostId: "h4", port: 0 }),
+  mockDatabase("d5", "sqlite", { database: "~/app/app.db", hostId: "h4", port: 0 }),
 ];
 const mockCatalog = (() => {
   const tables: Record<string, [rows: number, columns: string]> = {
@@ -213,17 +213,17 @@ export default defineNuxtPlugin(() => {
         ["prod-web-01", "10.0.4.21", 22, "deploy", "~/.ssh/deploy"],
         ["db-primary", "10.0.4.30", 22, "root", "~/.ssh/deploy"],
         ["prod-db-01", "10.0.4.31", 2222, "ops", "~/.ssh/deploy"],
-        ["homelab-pi", "192.168.1.40", 22, "pi", "~/.ssh/homelab"],
+        ["staging-worker", "10.0.6.40", 22, "deploy", "~/.ssh/staging"],
         ["github", "github.com", 22, "git", "~/.ssh/id_ed25519"],
       ] as const
     ).map(([name, ip, port, user, identityFile]) => ({ name, host: ip, port, user, identityFile })),
     key_import: ({ name }: { name: string }) =>
-      name === "homelab" ? Promise.reject("needs a passphrase") : `k-${name}`,
+      name === "staging" ? Promise.reject("needs a passphrase") : `k-${name}`,
     host_save: ({ host }: { host: Item }) => upsert("hosts_list", host, "h"),
     group_save: ({ group }: { group: Item }) => upsert("groups_list", group, "g"),
     keys_list: firstRun
       ? []
-      : [key("k1", "deploy-2026", 1795), key("k2", "homelab", 1802), key("k3", "github", 0)],
+      : [key("k1", "deploy-2026", 1795), key("k2", "staging", 1802), key("k3", "github", 0)],
     keys_scan: ["~/.ssh/id_ed25519", "~/.ssh/id_rsa"],
     key_reveal:
       "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACDqu69odi8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n-----END OPENSSH PRIVATE KEY-----\n",
@@ -246,9 +246,9 @@ export default defineNuxtPlugin(() => {
           ]),
           host("h2", "api-prod-2", "production", "deploy", "10.0.4.13", "ubuntu", ["nginx"]),
           host("h3", "db-primary", "production", "postgres", "10.0.5.2", "debian", ["postgres"]),
-          host("h4", "nas.local", "homelab", "admin", "192.168.1.20", "alpine"),
+          host("h4", "staging-web", "staging", "deploy", "10.0.6.12", "alpine", ["nginx"]),
           {
-            ...host("h5", "proxmox", "homelab", "root", "192.168.1.10", "debian"),
+            ...host("h5", "staging-db", "staging", "root", "10.0.6.30", "debian"),
             keyId: "",
             savedPassword: true,
           },
@@ -257,7 +257,7 @@ export default defineNuxtPlugin(() => {
       ? []
       : [
           { id: "g1", name: "production", color: "#ff8a8a" },
-          { id: "g2", name: "homelab", color: "#2dd4bf" },
+          { id: "g2", name: "staging", color: "#2dd4bf" },
         ],
     snippets_list: [
       { id: "s1", name: "Tail app logs", command: "docker compose logs -f --tail 100" },
@@ -282,7 +282,13 @@ export default defineNuxtPlugin(() => {
             note: "",
             hasPassword: true,
           },
-          { id: "p3", name: "Router", username: "admin", url: "http://192.168.1.1", note: "" },
+          {
+            id: "p3",
+            name: "Sentry",
+            username: "admin",
+            url: "https://sentry.example.com",
+            note: "",
+          },
         ],
     password_save: ({ password: p }: { password: Item }) =>
       upsert(
@@ -627,7 +633,7 @@ export default defineNuxtPlugin(() => {
       const dir = (name: string) => ({ name, isDir: true, size: 0 });
       const file = (name: string, size: number) => ({ name, isDir: false, size });
       const at = path || "/root";
-      if (shellHost[id]?.startsWith("192.168.") && at === "/root")
+      if (shellHost[id]?.startsWith("10.0.6.") && at === "/root")
         return {
           path: at,
           entries: [
