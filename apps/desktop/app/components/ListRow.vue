@@ -21,6 +21,7 @@ defineEmits<{ select: [] }>();
       ]"
       @click="plain || $emit('select')"
     >
+      <slot name="leading" />
       <span class="min-w-16 flex-1">
         <span class="block truncate font-medium" :class="mono && 'font-mono text-xs'">{{
           title

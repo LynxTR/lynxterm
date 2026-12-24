@@ -110,6 +110,22 @@
 @utility code-hint {
   @apply ml-auto truncate font-sans text-xs text-dimmed;
 }
+/* Query results: many cells, so styled from table. */
+@utility db-grid {
+  @apply w-full border-separate border-spacing-0 font-mono text-[12.5px] whitespace-nowrap text-toned;
+  & th {
+    @apply sticky top-0 z-10 border-r border-b border-muted border-b-default bg-sunken px-3 py-2 text-left font-medium text-default;
+  }
+  & td {
+    @apply h-[31px] max-w-[420px] truncate border-r border-b border-muted px-3 outline-none;
+  }
+  & tbody tr:hover td {
+    @apply bg-row;
+  }
+  & td:focus {
+    @apply bg-primary/10 text-highlighted inset-ring inset-ring-primary;
+  }
+}
 @utility tab {
   @apply relative flex shrink-0 items-center gap-2 rounded-t-md border border-b-0 border-transparent text-[13px] text-muted transition-colors hover:bg-muted hover:text-default;
   &[data-active] {

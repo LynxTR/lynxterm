@@ -22,6 +22,7 @@ type Args = {
   last?: unknown;
   command?: unknown;
   reason?: unknown;
+  rows?: unknown;
 };
 type Ask = { id: number; tool: string; args?: Args | null };
 type Reply = { text: string; error?: boolean };
@@ -321,8 +322,42 @@ async function answerProposal(p: Pane, how: "run" | "edit" | "dismiss" | "off") 
   p.proposal = undefined;
 }
 
+function readQuery(args?: Args | null): Reply {
+  const shared = useSessions().tabs.value.flatMap((t) => (t.db?.shared ? [t.db] : []));
+  if (!shared.length)
+    return {
+      text: "No database is shared. The user can share one with the Share button in a database tab, on the right of Lynxterm.",
+    };
+  const n = count(args?.rows, 50, 500);
+  const hide = (v: string | null) => v && hideSecrets(v);
+  const out = shared.map((db) => {
+    db.readAt = Date.now();
+    const r = db.result;
+    return {
+      database: databaseName(db.saved),
+      engine: ENGINES[db.saved.engine].label,
+      ...(db.schema && { version: db.schema.version }),
+      readOnly: !db.saved.writes,
+      editor: hide(db.sql),
+      ...(db.ran && { lastQuery: hide(db.ran) }),
+      ...(db.running && { running: true }),
+      ...(db.failed && { error: hide(db.failed) }),
+      ...(r && {
+        columns: r.columns,
+        rows: r.rows.slice(0, n).map((row) => row.map(hide)),
+        rowsFetched: r.rows.length,
+        ...(r.capped && { moreRowsExist: true }),
+        ...(r.affected !== null && !r.columns.length && { rowsChanged: r.affected }),
+        ms: r.ms,
+      }),
+    };
+  });
+  return { text: JSON.stringify(out, null, 2) };
+}
+
 function answer({ tool, args }: Ask): Reply {
   if (tool === "read_log") return readLog(args);
+  if (tool === "read_query") return readQuery(args);
   if (tool === "guide") {
     const text = GUIDES[String(args?.topic)];
     return text
@@ -368,6 +403,7 @@ async function applyNow(on: boolean) {
       p.shared = false;
       p.proposal = undefined;
     });
+    useSessions().tabs.value.forEach((t) => t.db && (t.db.shared = false));
     sharedLog.value = null;
   }
   try {

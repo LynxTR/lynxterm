@@ -47,7 +47,7 @@ async function renew() {
       <USwitch
         v-model="settings.aiShare"
         label="Let AI apps read terminals you share"
-        description="Claude Code, Cursor and other apps that speak MCP can read the text of a terminal after you share it with the Share button in the terminal tools. Share a log on the Logs page the same way. They can't type into it or run anything, so they guide and you run the commands."
+        description="Claude Code, Cursor and other apps that speak MCP can read the text of a terminal after you share it with the Share button in the terminal tools. Share a log on the Logs page or a database tab the same way. They can't type into it or run anything, so they guide and you run the commands."
       />
       <template v-if="settings.aiShare">
         <USwitch

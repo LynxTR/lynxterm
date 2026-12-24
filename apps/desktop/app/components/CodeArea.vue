@@ -7,6 +7,8 @@ defineProps<{
   mark: (n: number) => unknown;
   placeholder?: string;
   indent?: boolean;
+  /** Text to safe HTML. Shell when not given. */
+  highlight?: (code: string) => string;
 }>();
 const code = defineModel<string>({ default: "" });
 const lines = (text: string) => text.split("\n").length;
@@ -26,7 +28,7 @@ const lines = (text: string) => text.split("\n").length;
         <pre
           aria-hidden="true"
           class="m-0 whitespace-pre text-highlighted [font:inherit] [grid-area:1/1]"
-          v-html="highlightSh(code)"
+          v-html="(highlight ?? highlightSh)(code)"
         />
         <!-- Text transparent: colored copy under it shows; caret and selection stay -->
         <textarea

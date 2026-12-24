@@ -14,7 +14,8 @@ type Pane = {
   /** Command an AI app showed, waiting for Run, Edit or Dismiss. */
   proposal?: { command: string; reason: string; risks: string[]; blind: boolean };
 };
-export type Tab = { key: number; panes: Pane[] };
+/** Terminals, or one database and no panes. */
+export type Tab = { key: number; panes: Pane[]; db?: DbTab };
 
 const tabs = ref<Tab[]>([]);
 const current = ref<number | null>(null);
@@ -45,7 +46,54 @@ function start(target: SshTarget) {
   focusedPane.value = tab.panes[0]!.key;
 }
 
+/** Same database already open: that tab. */
+async function openDatabase(
+  d: Database,
+  { table = "", sql = "", historyOpen = false }: Partial<DbTab> = {},
+) {
+  const { connect, browse, setSql } = useDatabases();
+  let tab = tabs.value.find((t) => t.db && t.db.saved.id === d.id);
+  if (!tab) {
+    const hostPassword = await hostPasswordFor(d);
+    if (hostPassword === null) return;
+    const key = nextKey++;
+    tabs.value.push({
+      key,
+      panes: [],
+      db: {
+        saved: { ...d },
+        hostPassword,
+        state: "connecting",
+        error: "",
+        view: "query",
+        table: "",
+        sql: "",
+        ran: "",
+        running: false,
+        failed: "",
+        historyOpen: false,
+      },
+    });
+    tab = tabs.value.at(-1)!;
+    current.value = key;
+    // Before the wait: closed or left meanwhile, no pulling back.
+    await connect(tab.db!);
+  } else current.value = tab.key;
+  const db = tab.db!;
+  if (sql) {
+    db.view = "query";
+    setSql(db, sql);
+  }
+  if (historyOpen) Object.assign(db, { view: "query", historyOpen });
+  if (table) await browse(db, table);
+}
+
 function closeTab(key: number) {
+  const db = tabs.value.find((t) => t.key === key)?.db;
+  if (db) {
+    db.gone = true;
+    useDatabases().release(db);
+  }
   tabs.value = tabs.value.filter((t) => t.key !== key);
   if (current.value === key) current.value = tabs.value.at(-1)?.key ?? null;
 }
@@ -73,7 +121,7 @@ function moveTab(key: number, to: number) {
 function mergeTab(key: number, into: number) {
   const src = tabs.value.find((t) => t.key === key);
   const dst = tabs.value.find((t) => t.key === into);
-  if (!src || !dst || src === dst) return;
+  if (!src?.panes.length || !dst?.panes.length || src === dst) return;
   dst.panes.push(...src.panes);
   tabs.value = tabs.value.filter((t) => t !== src);
 }
@@ -118,6 +166,7 @@ export const useSessions = () => ({
   activePane,
   sessionFor,
   connect,
+  openDatabase,
   openFiles,
   panel,
   runSnippet,

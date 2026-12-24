@@ -1,6 +1,109 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
 
+const mockDatabase = (id: string, engine: Engine, more: Partial<Database>): Database => ({
+  id,
+  name: "",
+  engine,
+  hostId: "h3",
+  address: "127.0.0.1",
+  port: ENGINES[engine].port,
+  database: "app_db",
+  user: "app_reader",
+  hasPassword: true,
+  writes: false,
+  tls: false,
+  cert: "",
+  pinned: [],
+  ...more,
+});
+const mockDatabases = [
+  mockDatabase("d1", "cockroach", {
+    name: "app-prod",
+    tls: true,
+    pinned: ["public.users", "public.orders", "public.invoices"],
+  }),
+  mockDatabase("d2", "clickhouse", { name: "events", database: "analytics", hostId: "h2" }),
+  mockDatabase("d3", "mysql", { name: "shop-legacy", database: "shop", hostId: "h1" }),
+  mockDatabase("d4", "postgres", { name: "local", hostId: "", database: "dev", writes: true }),
+  mockDatabase("d5", "sqlite", { database: "~/app/nas.db", hostId: "h4", port: 0 }),
+];
+const mockCatalog = (() => {
+  const tables: Record<string, [rows: number, columns: string]> = {
+    accounts: [3100, "id int8 pk, owner_id int8 users.id, balance numeric"],
+    invoices: [22000, "id int8 pk, order_id int8 orders.id, paid_at timestamptz, pdf_url text"],
+    orders: [48000, "id int8 pk, user_id int8 users.id, total numeric, status text"],
+    order_items: [131000, "id int8 pk, order_id int8 orders.id, sku text, quantity int4"],
+    sessions: [9800, "id uuid pk, user_id int8 users.id, expires_at timestamptz"],
+    teams: [640, "id int8 pk, name text, seats int4"],
+    users: [
+      12000,
+      "id int8 pk, email text, name text, plan plan_kind, team_id int8 teams.id, created_at timestamptz",
+    ],
+  };
+  const columns = Object.entries(tables).flatMap(([table, [, list]]) =>
+    list.split(", ").map((c) => ({ table, of: c.split(" ") })),
+  );
+  return {
+    version: "CockroachDB CCL v25.4.2 (x86_64-pc-linux-gnu)",
+    current: "public",
+    tables: [
+      ...Object.entries(tables).map(([name, [rows]]) => ["public", name, "t", String(rows)]),
+      ["public", "active_users", "v", null],
+      ["audit", "changes", "t", "88"],
+    ],
+    columns: [
+      ...columns.map(({ table, of: [name, type, more] }) => [
+        "public",
+        table,
+        name!,
+        type!,
+        more === "pk" ? "" : "y",
+        name === "created_at" ? "now()" : null,
+        more === "pk" ? "y" : "",
+      ]),
+      ["audit", "changes", "id", "uuid", "", "gen_random_uuid()", "y"],
+    ],
+    links: columns
+      .filter(({ of }) => of[2]?.includes("."))
+      .map(({ table, of }) => ["public", table, of[0]!, "public", ...of[2]!.split(".")]),
+    indexes: [
+      ["public", "users", "users_pkey", "CREATE UNIQUE INDEX x ON y USING btree (id ASC)"],
+      ["public", "users", "users_email_key", "CREATE UNIQUE INDEX x ON y USING btree (email ASC)"],
+      ["public", "users", "users_team_id_idx", "CREATE INDEX x ON y USING btree (team_id ASC)"],
+    ],
+  };
+})();
+const mockQueries = () =>
+  [
+    [9 * 86400, "select plan, count(*) from users group by plan"],
+    [3 * 86400, "select * from sessions where expires_at < now()"],
+    [86400, "show create table invoices"],
+    [3600, "select count(*) from orders where status = 'failed'"],
+    [120, "select id, email, plan from users where plan = 'pro'"],
+  ].map(([ago, sql]) => `${Date.now() - Number(ago) * 1000}\t${sql}`);
+function mockRows(sql: string) {
+  const done = { affected: null as number | null, capped: false, ms: 41 };
+  if (/^\s*(insert|update|delete)/i.test(sql))
+    return { ...done, columns: [], rows: [], affected: 3 };
+  const people =
+    "ana@acme.com Ana Ruiz,bo@northwind.io,cy@globex.dev Cy Park,dee@initech.co Dee Li,eli@umbrella.org Eli Moss,fay@hooli.com,gus@stark.io Gus Hale,hana@wayne.co Hana Ito,ivo@cyberdyne.ai Ivo Sand,jun@tyrell.com Jun Oda,kit@soylent.co,lea@aperture.io Lea Brandt,max@vandelay.com Max Ortiz,nia@massive.dev Nia Cole";
+  return {
+    ...done,
+    columns: ["id", "email", "name", "plan", "team_id", "created_at"],
+    rows: people
+      .split(",")
+      .map((p, i) => [
+        String(1029384756102938401n - BigInt(i * 37)),
+        p.split(" ")[0]!,
+        p.split(" ").slice(1).join(" ") || null,
+        "pro",
+        i === 7 ? null : String(7281 - Math.floor(i / 2) * 671),
+        `2026-12-${String(24 - i).padStart(2, "0")} 0${i % 10}:14:02+00`,
+      ]),
+  };
+}
+
 export default defineNuxtPlugin(() => {
   if (!import.meta.dev || "__TAURI_INTERNALS__" in window) return;
   mockWindows("main");
@@ -312,6 +415,31 @@ export default defineNuxtPlugin(() => {
       },
     ],
     forwards_running: ["f1"],
+    databases_list: firstRun ? [] : mockDatabases,
+    database_save: ({ database: d }: { database: Item }) =>
+      upsert(
+        "databases_list",
+        { ...d, hasPassword: !!(d.password || d.hasPassword), password: undefined },
+        "d",
+      ),
+    db_open: ({ database: d }: { database: Item }) =>
+      new Promise((resolve, reject) =>
+        setTimeout(() => {
+          if (d.address === "10.0.5.9" && !d.cert)
+            return reject(`unknown-cert:${"3f9a".repeat(16)}:unknown issuer`);
+          if (d.address === "nowhere") return reject("The host can't reach nowhere:26257: refused");
+          resolve(1);
+        }, 400),
+      ),
+    db_schema: mockCatalog,
+    db_query: ({ sql }: { sql: string }) =>
+      new Promise((resolve, reject) =>
+        setTimeout(() => {
+          if (sql.includes("nope")) reject('column "nope" does not exist (line 2)');
+          else if (sql.includes("lost")) reject("Connection lost. The SSH tunnel closed.");
+          else resolve(mockRows(sql));
+        }, 250),
+      ),
     logs_list: [
       { id: "l1", hostId: "h1", path: "/var/log/app/api.log" },
       { id: "l2", hostId: "h2", path: "/var/log/nginx/error.log" },
@@ -394,6 +522,7 @@ export default defineNuxtPlugin(() => {
       },
     ],
     history_list: [
+      { hostKey: "db:d1", commands: mockQueries() },
       {
         hostKey: "deploy@10.0.4.12:22",
         commands: ["cd /srv/app", "docker compose ps", "docker compose logs -f api", "git pull"],

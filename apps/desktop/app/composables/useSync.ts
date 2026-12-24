@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { formatTimeAgo, useLocalStorage } from "@vueuse/core";
 
-/** Groups, port forwards and logs point at hosts, so travel with them. */
+/** Groups, port forwards, databases and logs point at hosts, so travel with them. */
 export const SYNC_SECTIONS = [
   {
     id: "hosts",
     label: "Hosts & keys",
-    hint: "With groups, port forwards and logs",
-    kinds: ["host", "key", "group", "forward", "log"],
+    hint: "With groups, port forwards, databases and logs",
+    kinds: ["host", "key", "group", "forward", "database", "log"],
   },
   { id: "snippets", label: "Snippets", hint: "", kinds: ["snippet"] },
   { id: "passwords", label: "Passwords & notes", hint: "", kinds: ["password", "note"] },
@@ -76,6 +76,7 @@ const reload = () =>
     useNotes().refresh(),
     useServices().refresh(),
     useForwards().refresh(),
+    useDatabases().refresh(),
     useLogs().refresh(),
     useHistory().load(),
   ]);

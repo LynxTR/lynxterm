@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Tool } from "~/components/ToolRail.vue";
+
 const {
   tabs,
   panes,
@@ -11,6 +13,8 @@ const {
   panel,
   tabDrag,
 } = useSessions();
+const dbTabs = computed(() => tabs.value.filter((t) => t.db));
+const onDb = computed(() => dbTabs.value.some((t) => t.key === current.value));
 
 // Flat, key-ordered: pane moving between tabs keeps its DOM node, SSH session lives.
 const placed = computed(() =>
@@ -39,7 +43,7 @@ const tool = (
   on: panel.value === id,
   toggle: () => (panel.value = panel.value === id ? null : id),
 });
-const rail = computed(() => [
+const rail = computed<Tool[]>(() => [
   tool("sftp", "SFTP", "i-ph-folder-duotone", ["Shift", "F"]),
   tool("monitor", "Monitor", "i-ph-chart-line-duotone", ["Shift", "M"]),
   tool("snippets", "Snippets", "i-ph-code-duotone", ["Shift", "S"]),
@@ -49,6 +53,7 @@ const rail = computed(() => [
     name: "Split pane. Drag a tab here to split with another host",
     icon: "i-ph-columns-plus-right-duotone",
     keys: ["D"],
+    apart: true,
     on: false,
     toggle: () => current.value !== null && split(),
   },
@@ -60,7 +65,6 @@ const rail = computed(() => [
             ? "Stop AI apps reading this terminal"
             : "Let AI apps read this terminal",
           icon: "i-ph-eye-duotone",
-          keys: [] as string[],
           on: !!activePane.value?.shared,
           toggle: () => {
             const p = activePane.value;
@@ -74,10 +78,10 @@ const rail = computed(() => [
 defineShortcuts(
   computed(() =>
     Object.fromEntries(
-      rail.value
-        .filter((t) => t.keys.length)
+      (onDb.value ? [] : rail.value)
+        .filter((t) => t.keys?.length)
         .map((t) => [
-          `meta_${t.keys.join("_").toLowerCase()}`,
+          `meta_${t.keys!.join("_").toLowerCase()}`,
           { usingInput: true, handler: t.toggle },
         ]),
     ),
@@ -91,8 +95,15 @@ watch(
 
 <template>
   <div class="flex min-h-0 bg-default">
+    <DatabaseTab
+      v-for="t in dbTabs"
+      v-show="t.key === current"
+      :key="t.key"
+      :db="t.db!"
+      class="min-w-0 flex-1 animate-fade"
+    />
     <!-- v-show keeps background sessions alive -->
-    <div data-pane-drop class="relative flex min-w-0 flex-1 overflow-hidden">
+    <div v-show="!onDb" data-pane-drop class="relative flex min-w-0 flex-1 overflow-hidden">
       <div
         v-for="{ p, tab, i } in placed"
         v-show="tab.key === current"
@@ -203,6 +214,7 @@ watch(
     </div>
 
     <div
+      v-show="!onDb"
       class="flex shrink-0 justify-start overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]"
       :style="{ width: panel ? '340px' : '0px' }"
     >
@@ -236,31 +248,6 @@ watch(
       </Transition>
     </div>
 
-    <nav
-      aria-label="Terminal tools"
-      class="flex w-14 shrink-0 flex-col items-center gap-0.5 border-l border-default bg-sunken px-1 py-2"
-    >
-      <template v-for="t in rail" :key="t.label">
-        <USeparator v-if="t.label === 'Split'" class="my-1 w-8" />
-        <UTooltip
-          :text="t.name"
-          :kbds="t.keys.length ? ['Ctrl', ...t.keys] : undefined"
-          :content="{ side: 'left' }"
-        >
-          <button
-            class="flex h-13 w-12 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] transition-colors"
-            :class="
-              t.on ? 'bg-accented text-primary' : 'text-muted hover:bg-elevated hover:text-default'
-            "
-            :aria-label="t.name"
-            :aria-pressed="t.on"
-            @click="t.toggle"
-          >
-            <UIcon :name="t.icon" class="size-[18px]" />
-            {{ t.label }}
-          </button>
-        </UTooltip>
-      </template>
-    </nav>
+    <ToolRail v-show="!onDb" aria-label="Terminal tools" :tools="rail" />
   </div>
 </template>

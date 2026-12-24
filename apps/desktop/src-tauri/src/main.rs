@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity;
+mod db;
 mod forwards;
 mod groups;
 mod history;
@@ -67,6 +68,7 @@ fn main() {
         .manage(metrics::Watched::default())
         .manage(logs::Tails::default())
         .manage(mcp::Mcp::default())
+        .manage(db::Databases::default())
         .invoke_handler(tauri::generate_handler![
             vault::vault_status,
             vault::vaults_list,
@@ -133,6 +135,12 @@ fn main() {
             forwards::forward_delete,
             forwards::forward_start,
             forwards::forward_stop,
+            db::databases_list,
+            db::database_save,
+            db::db_open,
+            db::db_schema,
+            db::db_query,
+            db::db_close,
             logs::logs_list,
             logs::log_save,
             logs::logs_tail,

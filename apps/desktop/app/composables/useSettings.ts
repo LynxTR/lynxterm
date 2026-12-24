@@ -83,6 +83,7 @@ export type View =
   | "snippets"
   | "services"
   | "forwards"
+  | "databases"
   | "logs"
   | "known"
   | "settings";

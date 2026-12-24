@@ -17,8 +17,11 @@ function record(hostKey: string, command: string) {
   // Leading space skips history, like bash HISTCONTROL=ignorespace.
   if (!useSettings().history || command.startsWith(" ") || command.includes("\n")) return;
   command = command.trimEnd();
-  if (!command) return;
-  const list = (byHost.get(hostKey) ?? []).filter((c) => c !== command);
+  if (command) push(hostKey, command, (c) => c === command);
+}
+
+function push(hostKey: string, command: string, same: (c: string) => boolean) {
+  const list = (byHost.get(hostKey) ?? []).filter((c) => !same(c));
   list.push(command);
   byHost.set(hostKey, list.slice(-500));
   clearTimeout(saveTimers.get(hostKey));
@@ -27,6 +30,22 @@ function record(hostKey: string, command: string) {
     setTimeout(() => invoke("history_save", { hostKey, commands: byHost.get(hostKey) }), 3000),
   );
 }
+
+/** Queries live beside commands, under `db:<id>`, each as `<unix ms>\t<sql>`. */
+export const queryOf = (entry: string) => entry.slice(entry.indexOf("\t") + 1);
+
+function recordQuery(id: string, sql: string) {
+  sql = sql.trim();
+  // Pasted dumps stay out of the vault.
+  if (!useSettings().history || sql.length > 10_000) return;
+  push(`db:${id}`, `${Date.now()}\t${sql}`, (c) => queryOf(c) === sql);
+}
+
+/** Newest first. */
+const queries = (id: string) =>
+  (byHost.get(`db:${id}`) ?? [])
+    .toReversed()
+    .map((c) => ({ at: new Date(Number.parseInt(c, 10)), sql: queryOf(c) }));
 
 function suggest(hostKey: string, line: string, commands: string[]) {
   if (line.trim().length < 2) return [];
@@ -51,4 +70,13 @@ async function purge(hostKey?: string) {
 const usedOn = (command: string) =>
   [...byHost.values()].filter((list) => list.includes(command.trimEnd())).length;
 
-export const useHistory = () => ({ byHost, load, record, suggest, purge, usedOn });
+export const useHistory = () => ({
+  byHost,
+  load,
+  record,
+  recordQuery,
+  queries,
+  suggest,
+  purge,
+  usedOn,
+});

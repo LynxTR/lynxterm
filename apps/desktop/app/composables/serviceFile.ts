@@ -1,6 +1,6 @@
 // Editor line numbers match this file, so sh errors point at right line.
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export const SERVICE_FUNCTIONS = [
   {
@@ -238,7 +238,7 @@ export function shError(message: string) {
   return m ? { line: Number(m[1]), error: m[2]! } : { line: 0, error: message };
 }
 
-const SH_COLORS = [
+export const SH_COLORS = [
   "text-dimmed italic", // comment
   "text-emerald-300", // string
   "text-sky-300", // variable

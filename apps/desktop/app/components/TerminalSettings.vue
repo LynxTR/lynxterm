@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 const settings = useSettings();
 const { hosts } = useHosts();
+const { databases } = useDatabases();
 const history = useHistory();
 const toast = useToast();
 
@@ -50,6 +51,11 @@ async function integrate(h: SavedHost, remove: boolean) {
 
 const entries = computed(() =>
   [...history.byHost].map(([key, commands]) => {
+    if (key.startsWith("db:")) {
+      const d = databases.value.find((x) => `db:${x.id}` === key);
+      const name = d ? databaseName(d) : "Deleted database";
+      return { key, commands: commands.map(queryOf), name, label: "Database queries" };
+    }
     const saved = hosts.value.find((h) => hostKey(h) === key);
     const [, user = "", host = key, port = "22"] = key.match(/^(.*)@(.*):(\d+)$/) ?? [];
     const label = hostLabel({ user, host, port: Number(port) });

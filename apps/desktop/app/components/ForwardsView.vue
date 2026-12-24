@@ -59,20 +59,12 @@ function newForward() {
 }
 
 const busy = ref(false);
-
-const asking = ref(false);
-const password = ref("");
-function toggle() {
+async function toggle() {
   const id = draft.value!.id!;
   if (isRunning.value) return withBusy(busy, () => stop(id));
-  if (draftHost.value && !asksPassword(draftHost.value)) return withBusy(busy, () => start(id));
-  password.value = "";
-  asking.value = true;
-}
-function startWithPassword() {
-  asking.value = false;
-  const id = draft.value!.id!;
-  withBusy(busy, () => start(id, password.value));
+  const h = draftHost.value!;
+  const password = asksPassword(h) ? await askPassword(`Password for ${hostLabel(h)}`) : "";
+  if (password !== null) await withBusy(busy, () => start(id, password));
 }
 </script>
 
@@ -148,59 +140,7 @@ function startWithPassword() {
       </div>
 
       <div class="@container flex flex-col gap-4 card p-5">
-        <div class="flex flex-col @xl:flex-row @xl:items-center">
-          <template v-for="(n, i) in path" :key="i">
-            <div
-              v-if="n.via"
-              class="relative grid h-16 shrink-0 place-items-center @xl:h-auto @xl:w-28"
-              :class="isRunning ? 'text-primary' : 'text-(--ui-border-accented)'"
-            >
-              <span
-                class="flow-line absolute inset-y-1.5 left-1/2 w-0.5 -translate-x-1/2 @xl:inset-x-1.5 @xl:inset-y-auto @xl:top-1/2 @xl:left-1.5 @xl:h-0.5 @xl:w-auto @xl:translate-x-0 @xl:-translate-y-1/2 @xl:[--dir:to_right]"
-                :data-on="isRunning || undefined"
-              />
-              <UIcon
-                name="i-ph-caret-right-fill"
-                class="absolute bottom-0 left-1/2 size-3 -translate-x-1/2 rotate-90 @xl:top-1/2 @xl:right-0 @xl:bottom-auto @xl:left-auto @xl:translate-x-0 @xl:-translate-y-1/2 @xl:rotate-0"
-              />
-              <span
-                class="relative flex items-center gap-1 rounded-full border bg-sunken px-2 py-0.5 text-[10px] font-medium"
-                :class="isRunning ? 'border-primary/50 text-primary' : 'border-accented text-muted'"
-              >
-                <UIcon v-if="i === 1" name="i-ph-lock-simple-fill" class="size-3" />
-                {{ n.via }}
-              </span>
-            </div>
-            <div
-              class="flex min-w-0 items-center gap-3 rounded-lg border bg-default p-3 transition-colors @xl:flex-1 @xl:flex-col @xl:gap-2 @xl:text-center"
-              :class="isRunning ? 'border-primary/40' : 'border-accented'"
-            >
-              <span class="relative grid size-9 shrink-0 place-items-center rounded-md bg-elevated">
-                <UIcon
-                  :name="n.icon"
-                  class="size-5"
-                  :class="isRunning ? 'text-primary' : 'text-muted'"
-                />
-                <span
-                  v-if="!i && isRunning"
-                  class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2 ring-(--ui-bg)"
-                  title="Listening"
-                />
-              </span>
-              <span class="flex min-w-0 flex-col gap-0.5 @xl:items-center">
-                <span class="truncate text-[11px] text-dimmed">{{ n.label }}</span>
-                <CopyText
-                  v-if="n.raw"
-                  :text="n.raw"
-                  what="Address"
-                  class="truncate font-mono text-xs"
-                  >{{ n.at }}</CopyText
-                >
-                <span v-else class="truncate font-mono text-xs text-muted">{{ n.at }}</span>
-              </span>
-            </div>
-          </template>
-        </div>
+        <RoutePath :path="path" :live="isRunning ? 'Listening' : undefined" />
         <p class="text-center text-xs text-muted">
           Point your client at
           <CopyText :text="`localhost:${draft.localPort}`" what="Local address" class="font-mono"
@@ -251,22 +191,5 @@ function startWithPassword() {
     </main>
 
     <EmptyLogo v-else />
-
-    <UModal v-model:open="asking" title="Password for the tunnel's host">
-      <template #body>
-        <form id="forward-password" @submit.prevent="startWithPassword">
-          <UInput v-model="password" type="password" autofocus required class="w-full" />
-        </form>
-      </template>
-      <template #footer>
-        <UButton
-          color="primary"
-          type="submit"
-          form="forward-password"
-          label="Start"
-          icon="i-ph-play-duotone"
-        />
-      </template>
-    </UModal>
   </div>
 </template>

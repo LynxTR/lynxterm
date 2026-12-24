@@ -10,6 +10,7 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 ## Features
 
 - SSH terminal with tabs you drag to reorder, split panes that can mix hosts, snippets and port forwarding
+- Databases through the same SSH connection: PostgreSQL, CockroachDB, MySQL, MariaDB, SQLite and ClickHouse. Browse tables, run SQL, see how tables point at each other. Read-only until you turn writes on
 - SFTP with download and upload progress, and copying files straight from one server to another
 - Live server monitoring (CPU, memory, disk, load, network) with alert rules
 - Logs: tail any file on a server live, with repeated and similar lines folded into patterns you can expand, search, filter by level or hide
@@ -17,7 +18,7 @@ An open-source SSH client with an encrypted vault that syncs through a Cloudflar
 - Passwords and notes with images in the same vault, and separate vaults (say work and home) picked on the lock screen
 - Imports hosts from `~/.ssh/config`, generates keys and installs them on your servers
 - Services: see what's installed on each server, install Node, Bun, Deno, Rust, Go or PHP with one click, or write your own install and health-check scripts
-- AI apps like Claude Code can read terminals and logs you share, read only, to guide you
+- AI apps like Claude Code can read terminals, logs and query results you share, read only, to guide you
 - Sync between your devices through your own Worker, on Cloudflare's free plan
 - macOS, Windows and Linux
 

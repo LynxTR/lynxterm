@@ -17,6 +17,7 @@ const { notes } = useNotes();
 const { snippets } = useSnippets();
 const { services } = useServices();
 const { forwards } = useForwards();
+const { databases } = useDatabases();
 const { logs } = useLogs();
 const { knownHosts, refresh: refreshKnownHosts } = useKnownHosts();
 const sync = useSync();
@@ -35,8 +36,18 @@ watch(status, async (s) => {
   startAiShare();
 });
 
-const { tabs, current, closeTab, activePane, connect, runSnippet, moveTab, mergeTab, tabDrag } =
-  useSessions();
+const {
+  tabs,
+  current,
+  closeTab,
+  activePane,
+  connect,
+  openDatabase,
+  runSnippet,
+  moveTab,
+  mergeTab,
+  tabDrag,
+} = useSessions();
 
 let justDragged = false;
 const tabDown = (e: PointerEvent, key: number) =>
@@ -52,7 +63,12 @@ const tabDown = (e: PointerEvent, key: number) =>
   );
 function tabMove(e: PointerEvent, d: { key: number; merge: boolean }) {
   const el = document.elementFromPoint(e.clientX, e.clientY);
-  d.merge = current.value !== null && current.value !== d.key && !!el?.closest("[data-pane-drop]");
+  // Databases don't split.
+  d.merge =
+    current.value !== null &&
+    current.value !== d.key &&
+    !tabs.value.find((t) => t.key === d.key)?.db &&
+    !!el?.closest("[data-pane-drop]");
   const over = el?.closest<HTMLElement>("[data-tab]");
   if (!over || Number(over.dataset.tab) === d.key) return;
   const r = over.getBoundingClientRect();
@@ -73,7 +89,10 @@ const tabDot = (t: Tab) =>
     : t.panes.some((p) => p.state === "connecting")
       ? "bg-primary"
       : "bg-[var(--ui-text-dimmed)]";
-const tabName = (t: Tab) => [...new Set(t.panes.map((p) => hostName(p.target)))].join(" + ");
+const tabName = (t: Tab) =>
+  t.db
+    ? databaseName(t.db.saved)
+    : [...new Set(t.panes.map((p) => hostName(p.target)))].join(" + ");
 // Terminals stay laid out under Home: focused one keeps taking keys.
 watch(current, (c) => c === null && (document.activeElement as HTMLElement | null)?.blur());
 
@@ -122,6 +141,12 @@ const nav = computed(
         icon: "i-ph-arrows-left-right",
         count: forwards.value.length,
       },
+      {
+        id: "databases",
+        label: "Databases",
+        icon: "i-ph-database-duotone",
+        count: databases.value.length,
+      },
       { id: "logs", label: "Logs", icon: "i-ph-scroll-duotone", count: logs.value.length },
       {
         id: "known",
@@ -152,8 +177,8 @@ const quickTarget = computed(() => parseTarget(term.value));
 const tabItems = computed(() =>
   tabs.value.map((t) => ({
     label: tabName(t),
-    suffix: hostLabel(t.panes[0]!.target),
-    icon: "i-ph-terminal-duotone",
+    suffix: t.db ? databaseLabel(t.db.saved) : hostLabel(t.panes[0]!.target),
+    icon: t.db ? "i-ph-database-duotone" : "i-ph-terminal-duotone",
     onSelect: () => (current.value = t.key),
   })),
 );
@@ -180,6 +205,16 @@ const paletteGroups = computed(() => [
       suffix: hostLabel(h),
       icon: "i-ph-hard-drives-duotone",
       onSelect: () => connect(h),
+    })),
+  },
+  {
+    id: "databases",
+    label: "Databases",
+    items: databases.value.map((d) => ({
+      label: databaseName(d),
+      suffix: databaseLabel(d),
+      icon: "i-ph-database-duotone",
+      onSelect: () => openDatabase(d),
     })),
   },
   { id: "sessions", label: "Open sessions", items: tabItems.value },
@@ -228,7 +263,8 @@ const { box: tabBar, measure: measureTabBar } = useIndicator(tabStrip, current, 
 const tabBarColor = computed(() => {
   if (current.value === null) return "var(--ui-primary)";
   const tab = tabs.value.find((t) => t.key === current.value);
-  return groupColor(tab?.panes[0]?.target.group) || "var(--ui-border-accented)";
+  const group = tab?.db ? hostById(tab.db.saved.hostId)?.group : tab?.panes[0]?.target.group;
+  return groupColor(group) || "var(--ui-border-accented)";
 });
 const navBox = useTemplateRef<HTMLElement>("navBox");
 const { box: navMark } = useIndicator(navBox, view, ".nav-active");
@@ -281,7 +317,7 @@ const syncDot = computed(
 
       <div
         v-else-if="status === 'unlocked'"
-        class="flex h-screen flex-col overflow-hidden bg-default text-sm"
+        class="flex h-screen flex-col overflow-clip bg-default text-sm"
       >
         <header
           data-tauri-drag-region
@@ -360,13 +396,25 @@ const syncDot = computed(
                   <button
                     role="tab"
                     :aria-selected="t.key === current"
-                    title="Drag to reorder. Drop on the terminal to split"
+                    :title="
+                      t.db ? 'Drag to reorder' : 'Drag to reorder. Drop on the terminal to split'
+                    "
                     class="flex items-center gap-2"
                     @pointerdown="tabDown($event, t.key)"
                     @click="tabClick(t.key)"
                     @auxclick.middle="closeTab(t.key)"
                   >
-                    <span class="size-[7px] rounded-full transition-colors" :class="tabDot(t)" />
+                    <EngineLogo
+                      v-if="t.db"
+                      :engine="t.db.saved.engine"
+                      class="size-4 rounded transition-opacity"
+                      :class="t.db.state !== 'open' && 'opacity-50'"
+                    />
+                    <span
+                      v-else
+                      class="size-[7px] rounded-full transition-colors"
+                      :class="tabDot(t)"
+                    />
                     {{ tabName(t) }}
                     <UIcon
                       v-if="t.panes.length > 1"
@@ -374,7 +422,7 @@ const syncDot = computed(
                       class="size-3.5 text-dimmed"
                     />
                     <UIcon
-                      v-if="t.panes.some((p) => p.shared)"
+                      v-if="t.db?.shared || t.panes.some((p) => p.shared)"
                       name="i-ph-eye-duotone"
                       class="size-3.5 text-primary"
                       role="img"
@@ -521,6 +569,7 @@ const syncDot = computed(
             <SnippetsView v-show="view === 'snippets'" class="min-w-0 flex-1 animate-fade" />
             <ServicesView v-show="view === 'services'" class="min-w-0 flex-1 animate-fade" />
             <ForwardsView v-show="view === 'forwards'" class="min-w-0 flex-1 animate-fade" />
+            <DatabasesView v-show="view === 'databases'" class="min-w-0 flex-1 animate-fade" />
             <LogsView v-show="view === 'logs'" class="min-w-0 flex-1 animate-fade" />
             <KnownHostsView v-show="view === 'known'" class="min-w-0 flex-1 animate-fade" />
             <SettingsView v-show="view === 'settings'" class="min-w-0 flex-1 animate-fade" />
